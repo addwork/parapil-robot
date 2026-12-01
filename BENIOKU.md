@@ -1,50 +1,52 @@
 # Parapil test robotu
 
-Robot, ayrı bir test hesabıyla (Parapil Bot) siteye bir kullanıcı gibi girer:
+Robot, ayrı bir test hesabıyla (Parapil Bot) siteyi bir kullanıcı gibi kullanır ve sonuçları yalnızca Parapil admin
+paneline yazar: **Admin → Operasyon → Hız ve hata izleme → Robot çalışmaları** (ayrıntılar için "Kaynak: Robot").
 
-- günde bir kez gelir/gider kaydı ekler (bugünkü kayıt varsa atlar),
-- haftada bir kez nakit varlık ekler (son 7 günde eklenmişse atlar),
-- her çalışmada Dashboard, Varlıklar, Piyasalar, Raporlar, Takvim, Bekleyenler, Hedefler ve Notlar sayfalarını gezer,
-- Piyasalar'da sembol ve zaman aralığı değiştirir, Göstergeler penceresinin tüm sekmelerini açar, RSI ekleyip kaldırır, menüleri açıp kapatır.
+GitHub'da (`addwork/parapil-robot`) kendiliğinden çalışır; bilgisayarınızın açık olması gerekmez.
 
-Bunu Firefox ve Edge (Chrome motoru) ile yapar. Ödeme, abonelik, paylaşım, e-posta ve bildirim ayarlarına dokunmaz.
+## Ne yapar
 
-**Sonuçlar:** Parapil admin → Operasyon → **Hız ve hata izleme**
+Her turda:
 
-- **Robot çalışmaları** tablosu: her çalışmanın zamanı, kaç adımın geçtiği, takılan adım.
-- **Kaynak: Robot** seçilince robotun ölçtüğü yavaş tıklamalar, sayfa hataları ve açılış süreleri.
+- günlük gider kaydı ekler (ödenmedi, fiş dosyası ekli), kaydı düzenler, Bekleyenler'den öder,
+- not oluşturur, düzenler, siler; kategori ekler, adını değiştirir, siler,
+- aylık bütçeyi günceller; hedef oluşturur ve siler; otomatik işlem (abonelik takibi) ekler ve siler,
+- raporlarda filtre değiştirir, takvimi gezer, arama yapar, haftada bir nakit varlık ekler,
+- Piyasalar'da sembol ve zaman aralığı değiştirir, Göstergeler penceresini gezer, RSI ekleyip kaldırır.
 
-## GitHub'da çalıştırma (önerilen: bilgisayar kapalıyken de çalışır)
+Kendi oluşturduklarını siler; yarım kalan turlardan kalan robot kayıtlarını bir sonraki turda temizler.
 
-Hepsi github.com sitesinden yapılır, komut satırı gerekmez.
+Dokunmadıkları: yapay zekâ ile fiş tarama (ücretli API; `ROBOT_FIS_TARA=1` ile açılır), hatırlatmalı notlar (mesaj
+gönderir), ayarlar, dışa aktarma/yazdırma, Parapil ödeme sayfaları.
 
-1. **github.com** adresinde oturum açın (hesabınız yoksa ücretsiz açın).
-2. Sağ üstte **+ → New repository**. Ad: `parapil-robot`, **Private** seçin, **Create repository**.
-3. Açılan sayfada **uploading an existing file** bağlantısına tıklayın. Bu klasördeki şu dosyaları sürükleyin:
-   `driver.js`, `scenarios.js`, `run.js`, `BENIOKU.md`, `config.example.json`
-   → **Commit changes**.
-   ⚠️ `config.json` dosyasını **yüklemeyin**, içinde şifre var.
-4. **Add file → Create new file**. Dosya adı kutusuna tam olarak `.github/workflows/robot.yml` yazın.
-   Bu klasördeki `.github\workflows\robot.yml` dosyasını Not Defteri ile açıp içeriğini kopyalayın, yapıştırın → **Commit changes**.
-5. **Settings → Secrets and variables → Actions → New repository secret** ile iki gizli ayar ekleyin:
-   - `ROBOT_EMAIL` → test hesabının e-postası
-   - `ROBOT_PASSWORD` → test hesabının şifresi
-6. **Actions** sekmesi → **Parapil robotu** → **Run workflow**. Birkaç dakika sonra sonuç hem GitHub'da hem admin panelde görünür.
-7. Sonrasında robot **4 saatte bir** kendiliğinden çalışır. Bilgisayardaki zamanlanmış görevi kaldırın:
+## Zamanlama (Türkiye saati)
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File robot\zamanla.ps1 -Kaldir
-   ```
+| Ne zaman | Mod | Tarayıcı |
+|---|---|---|
+| Hafta içi 10:05–13:00 | Canlı izleme (seans boyunca Piyasalar açık; saat başı tüm site turu) | Firefox |
+| Hafta içi 13:05–18:10 | Canlı izleme | Edge |
+| Hafta içi 18:30 ve 22:00 | Kapalı piyasa turu | Firefox + Edge |
+| Her gün 05:30 | Kapalı piyasa turu (gece veri işlerinden sonra) | Firefox |
+| Hafta sonu 11:00, 17:00, 22:00 | Kapalı piyasa turu | Firefox + Edge |
 
-Kod değiştiğinde (ben robotu güncellediğimde) değişen dosyayı aynı şekilde GitHub'a yeniden yüklemeniz yeterli.
+Canlı izleme; seans saatinde fiyatlar 10 dakika değişmezse, sayfa "kapalı/bağlantı bekleniyor" gösterirse ya da bellek
+ve öğe sayısı anormal büyürse admin'e uyarı yazar.
 
-## Bilgisayarda çalıştırma
+Elle başlatmak için: GitHub → `parapil-robot` → **Actions → Parapil robotu → Run workflow** (mod, tarayıcı ve bitiş
+saati seçilebilir).
 
-- İzlemek için (pencere açılır): `node robot\run.js firefox --goster`
-- Saatte bir arka planda: `powershell -ExecutionPolicy Bypass -File robot\zamanla.ps1` (kaldırmak için sonuna `-Kaldir`)
-- Bilgisayarda test hesabı bilgisi `robot\config.json` dosyasındadır (git'e eklenmez, sunucuya yüklenmez).
+## Bilgisayarda izlemek
+
+```powershell
+node robot\run.js firefox --goster
+node robot\run.js firefox --goster --mod=izleme --bitis=18:10
+```
+
+Bilgisayardaki test hesabı bilgisi `robot\config.json` dosyasındadır (git'e eklenmez, hiçbir yere yüklenmez).
 
 ## Önemli
 
-- `robot` klasörünü **FTP ile Parapil sunucusuna yüklemeyin**. Yanlışlıkla yüklenirse içindeki `.htaccess` erişimi engeller.
-- Test hesabında zamanla "Robot günlük kayıt …" ve "Robot nakit …" kayıtları birikir; bu beklenen davranıştır.
+- `robot` klasörünü **FTP ile Parapil sunucusuna yüklemeyin**; yanlışlıkla yüklenirse içindeki `.htaccess` erişimi engeller.
+- GitHub, 60 gün hiç değişiklik olmayan herkese açık depolarda zamanlanmış çalışmaları durdurur. Durursa Actions
+  sekmesindeki "Enable workflow" düğmesiyle yeniden açılır.

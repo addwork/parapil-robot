@@ -33,34 +33,6 @@ async function viewPage(b, ctx, page, settle = 3500) {
   return page + ' açıldı';
 }
 
-async function addDailyRecord(b, ctx) {
-  await b.goto(ctx.base + 'dashboard.php');
-  await sleep(2500);
-  const title = 'Robot günlük kayıt ' + today();
-  // Once a day: the site itself tells whether today's record exists (no local state needed on GitHub).
-  if (await pageHas(b, title)) return 'bugünkü kayıt zaten var, atlandı';
-  await b.click('button[onclick*="addModal"][onclick*="flex"]');
-  await b.waitFor('#addRecordForm input[name="title"]');
-  await b.fill('#addRecordForm input[name="title"]', title);
-  await b.select('#addType', Math.random() < 0.8 ? 'expense' : 'income');
-  const hasCategory = await b.eval(`[...document.querySelectorAll('#addCategory option')].some(o => o.value)`);
-  if (hasCategory) await b.select('#addCategory', '*first');
-  else {
-    // "Yeni Kategori" lives in the collapsed extras section.
-    await b.eval(`(() => { const d = document.getElementById('addRecordExtras'); if (d) d.open = true; return true; })()`);
-    await b.fill('#addRecordForm input[name="category_new_name"]', 'Robot');
-  }
-  const amount = rand(25, 450);
-  await b.fill('#addRecordForm input[name="amount"]', String(amount));
-  await b.select('#addPaymentStatus', 'completed').catch(() => {});
-  await b.click('#addRecordForm button[type="submit"]');
-  await b.waitUntil(`document.readyState === 'complete' && !document.querySelector('#addRecordForm button[type="submit"][disabled]')`, 30000, 'kayıt formunun gönderilmesi');
-  await sleep(3000);
-  const visible = await b.eval(`document.body.innerText.includes(${JSON.stringify(title)})`);
-  if (!visible) throw new Error('Kayıt eklendi ama listede görünmüyor: ' + title);
-  return 'kayıt eklendi (' + amount + ' TL)';
-}
-
 async function addCashAsset(b, ctx) {
   await b.goto(ctx.base + 'assets.php');
   await sleep(2500);
