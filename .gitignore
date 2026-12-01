@@ -1,0 +1,5 @@
+# Never upload: test account password and local run output.
+config.json
+state.json
+raporlar/
+*.log

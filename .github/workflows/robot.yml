@@ -1,0 +1,38 @@
+# Parapil test robotu: GitHub sunucusunda düzenli çalışır, siteyi bir kullanıcı gibi gezer.
+# Sonuçlar Parapil admin paneline gider (Hız ve hata izleme → Robot çalışmaları).
+# Gerekli gizli ayarlar (Settings → Secrets and variables → Actions): ROBOT_EMAIL, ROBOT_PASSWORD
+name: Parapil robotu
+
+on:
+  schedule:
+    - cron: '17 */4 * * *'   # 4 saatte bir (UTC). Ücretsiz özel depo kotasına (ayda 2000 dk) sığar.
+  workflow_dispatch: {}      # Actions sekmesinden "Run workflow" ile elle başlatma
+
+concurrency:
+  group: parapil-robot
+  cancel-in-progress: false
+
+jobs:
+  robot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Robotu çalıştır
+        env:
+          ROBOT_EMAIL: ${{ secrets.ROBOT_EMAIL }}
+          ROBOT_PASSWORD: ${{ secrets.ROBOT_PASSWORD }}
+          ROBOT_BASE_URL: https://www.parapil.com
+          ROBOT_BROWSERS: firefox,edge
+          TMPDIR: ${{ runner.temp }}
+        run: node run.js
+      - name: Başarısız adımların ekran görüntüleri
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: robot-raporu
+          path: raporlar/
+          retention-days: 7

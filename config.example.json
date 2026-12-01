@@ -1,0 +1,6 @@
+{
+  "baseUrl": "https://www.parapil.com",
+  "email": "robot-test-hesabi@ornek.com",
+  "password": "BURAYA-TEST-HESABININ-SIFRESI",
+  "browsers": ["firefox", "edge"]
+}
