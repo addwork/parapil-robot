@@ -70,6 +70,9 @@ class Browser {
       await browser.conn.open();
       await browser.conn.send('session.new', { capabilities: {} });
       browser.ctx = (await browser.conn.send('browsingContext.getTree', {})).contexts[0].context;
+      // "Leave page?" / alert prompts would block navigation: accept them like a user clicking OK.
+      await browser.conn.send('session.subscribe', { events: ['browsingContext.userPromptOpened'] }).catch(() => {});
+      browser.conn.listeners.push(msg => { if (msg.method === 'browsingContext.userPromptOpened') browser.conn.send('browsingContext.handleUserPrompt', { context: msg.params.context, accept: true }).catch(() => {}); });
     } else {
       const args = ['--remote-debugging-port=' + port, '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', '--enable-automation',
         ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
@@ -83,6 +86,7 @@ class Browser {
       await browser.conn.open();
       await browser.conn.send('Page.enable');
       await browser.conn.send('Runtime.enable');
+      browser.conn.listeners.push(msg => { if (msg.method === 'Page.javascriptDialogOpening') browser.conn.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {}); });
       await browser.conn.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     }
     return browser;
