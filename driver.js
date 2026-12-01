@@ -189,6 +189,23 @@ class Browser {
     if (!ok) throw new Error('Seçenek yok: ' + selector + ' = ' + value);
   }
 
+  // Put a local file into an <input type="file"> (works on hidden inputs, like a person's file picker would).
+  async setFile(selector, filePath) {
+    const abs = path.resolve(filePath);
+    await this.waitUntil(`!!document.querySelector(${JSON.stringify(selector)})`, 15000, 'dosya alanı ' + selector);
+    if (this.isFirefox) {
+      const res = await this.conn.send('script.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})`, target: { context: this.ctx }, awaitPromise: false, resultOwnership: 'root' });
+      const sharedId = res.result && res.result.sharedId;
+      if (!sharedId) throw new Error('Dosya alanına erişilemedi: ' + selector);
+      await this.conn.send('input.setFiles', { context: this.ctx, element: { sharedId }, files: [abs] });
+      return;
+    }
+    const doc = await this.conn.send('DOM.getDocument', { depth: 0 });
+    const { nodeId } = await this.conn.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector });
+    if (!nodeId) throw new Error('Dosya alanı bulunamadı: ' + selector);
+    await this.conn.send('DOM.setFileInputFiles', { nodeId, files: [abs] });
+  }
+
   async key(keyName) {
     if (this.isFirefox) {
       const codes = { Escape: '\uE00C', Enter: '\uE007' };

@@ -3,6 +3,8 @@
 // They never touch payments, subscriptions, sharing, e-mail or notification settings.
 'use strict';
 const { sleep } = require('./driver');
+const { liveWatch, closedMarketCheck } = require('./market-checks');
+const { featureSteps } = require('./site-features');
 
 // Dates in Turkey's time zone (the site's), so "today" matches what the site shows.
 const isoDay = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
@@ -132,21 +134,31 @@ async function marketsRoutine(b, ctx) {
   return done.join(', ');
 }
 
-// The visit plan. Writes limit themselves: a record once a day, an asset once a week; browsing every run.
-function plan() {
+// Whole-site tour: every feature a person uses. Writes limit themselves (a record once a day, an asset once a week).
+function siteSteps() {
   return [
-    { name: 'Giriş', run: login, critical: true },
-    { name: 'Günlük kayıt ekle', run: addDailyRecord },
     { name: 'Dashboard', run: (b, c) => viewPage(b, c, 'dashboard.php') },
+    ...featureSteps(),
     { name: 'Varlık ekle', run: addCashAsset },
     { name: 'Varlıklar', run: (b, c) => viewPage(b, c, 'assets.php') },
-    { name: 'Piyasalar rutini', run: marketsRoutine },
-    { name: 'Raporlar', run: (b, c) => viewPage(b, c, 'reports.php') },
-    { name: 'Takvim', run: (b, c) => viewPage(b, c, 'calendar.php') },
-    { name: 'Bekleyenler', run: (b, c) => viewPage(b, c, 'pending.php') },
-    { name: 'Hedefler', run: (b, c) => viewPage(b, c, 'goals.php') },
-    { name: 'Notlar', run: (b, c) => viewPage(b, c, 'notes.php') },
   ];
+}
+
+// Visit plan per mode:
+//   rutin  – whole-site tour + markets routine
+//   kapali – same, plus a closed-market check (evenings, nights, weekends)
+//   izleme – long markets session in trading hours; the whole-site tour runs every hour inside it
+function plan(mode = 'rutin') {
+  const loginStep = { name: 'Giriş', run: login, critical: true };
+  if (mode === 'izleme') {
+    const hourlyTour = ctx => async (b, report) => {
+      for (const step of siteSteps()) await step.run(b, ctx).catch(error => report('tour:' + step.name, step.name + ' başarısız: ' + error.message));
+    };
+    return [loginStep, { name: 'Canlı izleme', run: (b, ctx) => liveWatch(b, { ...ctx, hourlyTour: hourlyTour(ctx) }) }];
+  }
+  const steps = [loginStep, ...siteSteps(), { name: 'Piyasalar rutini', run: marketsRoutine }];
+  if (mode === 'kapali') steps.splice(steps.length - 1, 0, { name: 'Kapalı piyasa kontrolü', run: closedMarketCheck });
+  return steps;
 }
 
 module.exports = { plan };

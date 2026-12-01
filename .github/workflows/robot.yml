@@ -1,13 +1,38 @@
-# Parapil test robotu: GitHub sunucusunda düzenli çalışır, siteyi bir kullanıcı gibi gezer.
-# Sonuçlar Parapil admin paneline gider (Hız ve hata izleme → Robot çalışmaları).
+# Parapil test robotu: GitHub sunucusunda düzenli çalışır, siteyi bir kullanıcı gibi kullanır.
+# Sonuçlar yalnızca Parapil admin paneline gider (Hız ve hata izleme → Robot çalışmaları).
 # Gerekli gizli ayarlar (Settings → Secrets and variables → Actions): ROBOT_EMAIL, ROBOT_PASSWORD
+#
+# Zamanlama (GitHub saatleri UTC'dir; Türkiye = UTC+3, yaz saati yok):
+#   Hafta içi 10:05–13:00  Canlı izleme · Firefox   (seans açık; saat başı tüm site turu)
+#   Hafta içi 13:05–18:10  Canlı izleme · Edge
+#   Hafta içi 18:30, 22:00 Kapalı piyasa turu · Firefox + Edge
+#   Her gün   05:30        Kapalı piyasa turu · Firefox (gece veri işlerinden sonra)
+#   Hafta sonu 11:00, 17:00, 22:00  Kapalı piyasa turu · Firefox + Edge
 name: Parapil robotu
 
 on:
   schedule:
-    - cron: '17 */4 * * *'   # 4 saatte bir (UTC). Ücretsiz özel depo kotasına (ayda 2000 dk) sığar.
-  workflow_dispatch: {}      # Actions sekmesinden "Run workflow" ile elle başlatma
+    - cron: '5 7 * * 1-5'
+    - cron: '5 10 * * 1-5'
+    - cron: '30 15 * * 1-5'
+    - cron: '0 19 * * 1-5'
+    - cron: '30 2 * * *'
+    - cron: '0 8,14,19 * * 0,6'
+  workflow_dispatch:
+    inputs:
+      mod:
+        description: 'Mod'
+        type: choice
+        options: [rutin, kapali, izleme]
+        default: rutin
+      tarayici:
+        description: 'Tarayıcılar (virgülle)'
+        default: 'firefox,edge'
+      bitis:
+        description: 'Canlı izleme bitiş saati (İstanbul, SS:DD)'
+        default: '18:10'
 
+# One run at a time: the robot uses a single test account, parallel sessions would fight over its workspace.
 concurrency:
   group: parapil-robot
   cancel-in-progress: false
@@ -15,24 +40,32 @@ concurrency:
 jobs:
   robot:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Modu belirle
+        id: plan
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          IN_MOD: ${{ inputs.mod }}
+          IN_BROWSERS: ${{ inputs.tarayici }}
+          IN_UNTIL: ${{ inputs.bitis }}
+        run: |
+          case "$SCHEDULE" in
+            '5 7 * * 1-5')  echo "mod=izleme"  >> "$GITHUB_OUTPUT"; echo "browsers=firefox" >> "$GITHUB_OUTPUT"; echo "until=13:00" >> "$GITHUB_OUTPUT" ;;
+            '5 10 * * 1-5') echo "mod=izleme"  >> "$GITHUB_OUTPUT"; echo "browsers=edge"    >> "$GITHUB_OUTPUT"; echo "until=18:10" >> "$GITHUB_OUTPUT" ;;
+            '30 2 * * *')   echo "mod=kapali"  >> "$GITHUB_OUTPUT"; echo "browsers=firefox" >> "$GITHUB_OUTPUT"; echo "until=" >> "$GITHUB_OUTPUT" ;;
+            '')             echo "mod=${IN_MOD:-rutin}" >> "$GITHUB_OUTPUT"; echo "browsers=${IN_BROWSERS:-firefox,edge}" >> "$GITHUB_OUTPUT"; echo "until=${IN_UNTIL}" >> "$GITHUB_OUTPUT" ;;
+            *)              echo "mod=kapali"  >> "$GITHUB_OUTPUT"; echo "browsers=firefox,edge" >> "$GITHUB_OUTPUT"; echo "until=" >> "$GITHUB_OUTPUT" ;;
+          esac
       - name: Robotu çalıştır
         env:
           ROBOT_EMAIL: ${{ secrets.ROBOT_EMAIL }}
           ROBOT_PASSWORD: ${{ secrets.ROBOT_PASSWORD }}
           ROBOT_BASE_URL: https://www.parapil.com
-          ROBOT_BROWSERS: firefox,edge
+          ROBOT_BROWSERS: ${{ steps.plan.outputs.browsers }}
           TMPDIR: ${{ runner.temp }}
-        run: node run.js
-      - name: Başarısız adımların ekran görüntüleri
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: robot-raporu
-          path: raporlar/
-          retention-days: 7
+        run: node run.js --mod=${{ steps.plan.outputs.mod }} ${{ steps.plan.outputs.until && format('--bitis={0}', steps.plan.outputs.until) || '' }}

@@ -2,6 +2,8 @@
 // Parapil robot user. Usage:  node robot/run.js            (all browsers in config)
 //                             node robot/run.js firefox    (one browser)
 //                             node robot/run.js --goster   (visible window, for watching)
+//                             node robot/run.js --mod=izleme --bitis=13:00   (live market watch until 13:00 Istanbul)
+//   Modes: rutin (default), kapali (closed-market checks), izleme (long trading-hours session)
 // Credentials: robot/config.json on a PC, or environment variables on GitHub Actions
 // (ROBOT_EMAIL, ROBOT_PASSWORD, optional ROBOT_BASE_URL, ROBOT_BROWSERS="firefox,edge").
 'use strict';
@@ -27,6 +29,10 @@ const base = String(config.baseUrl).replace(/\/?$/, '/');
 const args = process.argv.slice(2);
 const headless = !args.includes('--goster');
 const named = args.filter(a => !a.startsWith('--'));
+const opt = name => (args.find(a => a.startsWith('--' + name + '=')) || '').split('=')[1] || '';
+const mode = ['rutin', 'kapali', 'izleme'].includes(opt('mod')) ? opt('mod') : 'rutin';
+const modeLabel = { rutin: 'Rutin', kapali: 'Kapalı piyasa', izleme: 'Canlı izleme' }[mode];
+const untilMinutes = /^\d{1,2}:\d{2}$/.test(opt('bitis')) ? Number(opt('bitis').split(':')[0]) * 60 + Number(opt('bitis').split(':')[1]) : null;
 const browsers = named.length ? named : (config.browsers || ['firefox', 'edge']);
 const where = process.env.GITHUB_ACTIONS ? 'GitHub' : 'Bilgisayar';
 
@@ -44,9 +50,9 @@ async function runBrowser(name) {
   let b;
   try { b = await Browser.launch(name, { headless }); }
   catch (error) { result.ok = false; result.steps.push({ step: 'Tarayıcıyı aç', ok: false, error: error.message }); return result; }
-  const ctx = { base, config };
+  const ctx = { base, config, untilMinutes, report: events => sendToSite(b, events) };
   let loggedIn = false;
-  for (const step of plan()) {
+  for (const step of plan(mode)) {
     const started = Date.now();
     try {
       const note = await step.run(b, ctx);
@@ -71,8 +77,8 @@ async function runBrowser(name) {
     await b.goto(base + 'dashboard.php').catch(() => {});
     await sendToSite(b, [{
       k: 'run', d: result.ms,
-      l: `${result.ok ? '✓' : '✗'} ${passed}/${result.steps.length} adım · ${name} · ${where}`,
-      x: failedSteps.length ? failedSteps.join(' | ') : result.steps.map(s => `${s.step} ${Math.round((s.ms || 0) / 100) / 10} sn`).join(' · '),
+      l: `${result.ok ? '✓' : '✗'} ${modeLabel} · ${passed}/${result.steps.length} adım · ${name} · ${where}`,
+      x: failedSteps.length ? failedSteps.join(' | ') : result.steps.map(s => mode === 'izleme' && s.note ? `${s.step}: ${s.note}` : `${s.step} ${Math.round((s.ms || 0) / 100) / 10} sn`).join(' · '),
     }]);
   }
   // Leave the site so pending monitoring data is flushed (pagehide → sendBeacon).
@@ -83,7 +89,7 @@ async function runBrowser(name) {
 }
 
 (async () => {
-  console.log(`Parapil robotu · ${base} · ${browsers.join(', ')} · ${headless ? 'görünmez' : 'görünür'} mod · ${where}`);
+  console.log(`Parapil robotu · ${modeLabel} · ${base} · ${browsers.join(', ')} · ${headless ? 'görünmez' : 'görünür'} pencere · ${where}`);
   const results = [];
   for (const name of browsers) results.push(await runBrowser(name));
   fs.mkdirSync(reportDir, { recursive: true });
