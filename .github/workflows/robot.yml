@@ -12,6 +12,7 @@ name: Parapil robotu
 
 on:
   schedule:
+    # Zamanlama kaydı yenilendi: 2026-12-02
     - cron: '5 7 * * 1-5'
     - cron: '5 10 * * 1-5'
     - cron: '30 15 * * 1-5'
