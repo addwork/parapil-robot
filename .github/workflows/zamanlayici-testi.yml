@@ -1,0 +1,14 @@
+# Geçici tanı: GitHub zamanlayıcısı bu depoda çalışıyor mu? Sorun anlaşılınca silinecek.
+name: Zamanlayıcı testi
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Zamanlayıcı çalıştı (${{ github.event_name }}) $(date -u)"
