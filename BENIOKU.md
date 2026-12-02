@@ -22,10 +22,15 @@ gönderir), ayarlar, dışa aktarma/yazdırma, Parapil ödeme sayfaları.
 
 ## Zamanlama (Türkiye saati)
 
+Robotu Parapil sunucusu başlatır: `cron_robot` görevi 5 dakikada bir takvime bakar ve GitHub'da bu iş akışını
+çalıştırır (takvim: Parapil projesinde `includes/robot_dispatch.php`). GitHub'ın kendi zamanlayıcısı bu depoda
+tetiklenmediği için kullanılmıyor. BIST tatilinde canlı izleme yerine kapalı piyasa turu yapılır; yarım günde öğle
+izlemesi atlanır.
+
 | Ne zaman | Mod | Tarayıcı |
 |---|---|---|
 | Hafta içi 10:05–13:00 | Canlı izleme (seans boyunca Piyasalar açık; saat başı tüm site turu) | Firefox |
-| Hafta içi 13:05–18:10 | Canlı izleme | Edge |
+| Hafta içi 13:05–kapanış+10 dk | Canlı izleme | Edge |
 | Hafta içi 18:30 ve 22:00 | Kapalı piyasa turu | Firefox + Edge |
 | Her gün 05:30 | Kapalı piyasa turu (gece veri işlerinden sonra) | Firefox |
 | Hafta sonu 11:00, 17:00, 22:00 | Kapalı piyasa turu | Firefox + Edge |
@@ -48,5 +53,5 @@ Bilgisayardaki test hesabı bilgisi `robot\config.json` dosyasındadır (git'e e
 ## Önemli
 
 - `robot` klasörünü **FTP ile Parapil sunucusuna yüklemeyin**; yanlışlıkla yüklenirse içindeki `.htaccess` erişimi engeller.
-- GitHub, 60 gün hiç değişiklik olmayan herkese açık depolarda zamanlanmış çalışmaları durdurur. Durursa Actions
-  sekmesindeki "Enable workflow" düğmesiyle yeniden açılır.
+- Site başlatıcısının durumu: admin → Sistem sağlığı → "Test robotu başlatıcı". Anahtar `.env` içinde
+  `ROBOT_GITHUB_TOKEN` (yalnız bu depo, Actions: Read and write).

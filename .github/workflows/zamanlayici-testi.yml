@@ -1,9 +1,9 @@
-# Geçici tanı: GitHub zamanlayıcısı bu depoda çalışıyor mu? Sorun anlaşılınca silinecek.
+# Geçici tanı (saatte bir): GitHub zamanlayıcısı bu depoda çalışmaya başladı mı? Robot şimdilik siteden başlatılıyor.
 name: Zamanlayıcı testi
 
 on:
   schedule:
-    - cron: '7,22,37,52 * * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
 
 jobs:
