@@ -276,6 +276,8 @@ ${d.recent.length ? d.recent.join('\n') : '(yok)'}
 
 PİYASA (XU100): ${JSON.stringify(d.index)}
 
+TAKİP LİSTEN (Piyasalar'daki "Trader takip (robot)" listesi): ${d.watch.length ? d.watch.join(', ') : '(boş)'}
+
 BIST 100 — alanlar: s=sembol, p=fiyat, d1/d5/d20/d60=getiri %, m20/m50=SMA20/SMA50'ye uzaklık %, up50=SMA50 yükseliyor (1/0),
 rsi, macd=MACD histogram, macdUp=histogram büyüyor (1/0), atr=ATR % , r52=52 hafta aralığındaki konum %, v=5 günlük/20 günlük hacim, durum=ELDE ise portföyde:
 ${d.table}
@@ -285,8 +287,12 @@ JSON şeması:
  "orders": [{"symbol": "THYAO", "side": "BUY", "budget_pct": 12, "stop": 298.1, "target": 360, "reason": "kısa gerekçe"},
             {"symbol": "ASELS", "side": "SELL", "sell_pct": 100, "reason": "kısa gerekçe"}],
  "adjust": [{"symbol": "EREGL", "stop": 30.5, "target": 40, "reason": "stop yukarı çekildi"}],
+ "watchlist": ["ALARK", "TAVHL"],
+ "levels": [{"symbol": "ALARK", "support": [98.5, 95], "resistance": [104, 110]}],
  "strategy": "yalnızca strateji defterin yoksa: ilk stratejin (kurallar, risk, ne zaman alır/satarsın), en fazla 1500 karakter"}
-budget_pct özsermayenin yüzdesidir; SELL için sell_pct pozisyonun yüzdesidir (100 = tamamı). orders ve adjust boş olabilir.`;
+budget_pct özsermayenin yüzdesidir; SELL için sell_pct pozisyonun yüzdesidir (100 = tamamı). orders ve adjust boş olabilir.
+watchlist: almayı düşündüğün ve yakından izlemek istediğin hisselerin TAM listesi (en fazla 12; eldekiler otomatik eklenir).
+levels: takip ettiğin ve elindeki hisseler için grafiğe çizilecek destek/direnç seviyeleri (hisse başına en fazla 3+3, fiyat verisiyle tutarlı).`;
 }
 
 function reflectPrompt(d) {
@@ -387,6 +393,60 @@ async function indexView(b) {
   return a ? { fiyat: a.price, d1: a.ch1, d5: a.ch5, d20: a.ch20, d60: a.ch60, m50: a.vsSma50, sma50_yukseliyor: a.sma50Rising, rsi: a.rsi } : 'veri yok';
 }
 
+// ---- Markets page: the trader's own watchlist and chart drawings (saved in the market workspace) ----
+// The robot only touches its list ("robot-trader") and drawings whose id starts with "d-robot-".
+const WATCH = { id: 'robot-trader', name: 'Trader takip (robot)', max: 20 };
+const COLORS = { support: '#26b39a', resistance: '#f0525f' };
+
+async function readWatch(b, ctx) {
+  if (/markets\.php/.test(await b.url().catch(() => ''))) await go(b, ctx, 'dashboard.php');
+  return b.eval(`fetch('api_market_workspace.php', { credentials: 'same-origin' }).then(r => r.json()).then(j => { const ws = j.workspace; const v = ws && (ws.views || []).find(x => x.id === ws.activeViewId) || (ws && ws.views || [])[0]; const l = v && (v.state.watchlists || []).find(x => x.id === ${JSON.stringify(WATCH.id)}); return l ? l.items.map(i => String(i).replace(/^BIST:/, '')) : []; }).catch(() => [])`, 30000);
+}
+
+// plan: { watch: [symbols], levels: [{symbol, support, resistance}] | null, boxes: [{symbol, entry, target, stop}] }
+// levels === null keeps the robot's existing level lines (only position boxes are refreshed).
+async function syncChart(b, ctx, plan) {
+  // Leave the markets page first: it autosaves its own copy of the workspace on the way out.
+  if (/markets\.php/.test(await b.url().catch(() => ''))) await go(b, ctx, 'dashboard.php');
+  const lastTime = s => { const c = memory.candles[s] || []; return c.length ? c[c.length - 1].time : Math.floor(Date.now() / 1000); };
+  const id = () => 'd-robot-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  const drawings = [];
+  for (const l of plan.levels || []) {
+    const t = lastTime(l.symbol);
+    for (const p of (l.support || []).slice(0, 3)) if (Number(p) > 0) drawings.push({ id: id(), symbolId: 'BIST:' + l.symbol, currency: 'TRY', type: 'hline', color: COLORS.support, price: Number(p), time: t });
+    for (const p of (l.resistance || []).slice(0, 3)) if (Number(p) > 0) drawings.push({ id: id(), symbolId: 'BIST:' + l.symbol, currency: 'TRY', type: 'hline', color: COLORS.resistance, price: Number(p), time: t });
+  }
+  for (const x of plan.boxes || []) {
+    if (!(x.stop < x.entry && x.target > x.entry)) continue;
+    const t = lastTime(x.symbol), end = t + 15 * 86400;
+    drawings.push({ id: id(), symbolId: 'BIST:' + x.symbol, currency: 'TRY', type: 'long-position', color: '#2962ff', points: [{ time: t, price: x.entry }, { time: end, price: x.target }, { time: end, price: x.stop }] });
+  }
+  const watch = [...new Set(plan.watch)].slice(0, WATCH.max).map(s => 'BIST:' + s);
+  return b.eval(`(async () => {
+    const plan = ${JSON.stringify({ watch, drawings, keepLevels: plan.levels === null, list: WATCH })};
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const j = await fetch('api_market_workspace.php', { credentials: 'same-origin' }).then(r => r.json());
+      const ws = j.workspace; if (!ws || !Array.isArray(ws.views)) return 'çalışma alanı yok';
+      const v = ws.views.find(x => x.id === ws.activeViewId) || ws.views[0]; const s = v.state;
+      const lists = Array.isArray(s.watchlists) ? s.watchlists : [];
+      let list = lists.find(l => l.id === plan.list.id);
+      if (!list) { list = { id: plan.list.id, name: plan.list.name, items: [], sections: [], sectionPositions: [] }; lists.push(list); }
+      list.items = plan.watch; s.watchlists = lists;
+      const robotKept = d => String(d.id || '').startsWith('d-robot-') && plan.keepLevels && d.type === 'hline';
+      s.drawings = [...(Array.isArray(s.drawings) ? s.drawings : []).filter(d => !String(d.id || '').startsWith('d-robot-') || robotKept(d)), ...plan.drawings.filter(d => !plan.keepLevels || d.type !== 'hline')];
+      const r = await fetch('api_market_workspace.php', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspace: ws, baseRevision: ws._revision }) });
+      if (r.ok) {
+        const back = await fetch('api_market_workspace.php', { credentials: 'same-origin' }).then(x => x.json());
+        const bv = back.workspace.views.find(x => x.id === back.workspace.activeViewId) || back.workspace.views[0];
+        const has = (bv.state.watchlists || []).some(l => l.id === plan.list.id);
+        return has ? 'ok' : 'liste kaydedilmedi (hesap türü tek listeye izin veriyor olabilir)';
+      }
+      if (r.status !== 409) return 'kaydedilemedi: HTTP ' + r.status;
+    }
+    return 'kaydedilemedi: çakışma';
+  })()`, 60000);
+}
+
 async function decide(b, ctx, st, kind) {
   const prices = Object.fromEntries(st.universe.map(u => [u.symbol, u.price]));
   const candles = await fetchCandles(b, st.universe.map(u => u.symbol));
@@ -395,7 +455,7 @@ async function decide(b, ctx, st, kind) {
   const data = {
     now: `${today} ${clock().hhmm}`, strategy: st.strategy, cash: st.pf.cash.value, equity: equityOf(st, prices),
     buysToday: st.entries.filter(e => e.kind === 'trade' && e.side === 'AL' && e.day === today).length,
-    positions, recent: st.journal.lines.slice(0, 25), index: await indexView(b),
+    positions, recent: st.journal.lines.slice(0, 25), index: await indexView(b), watch: await readWatch(b, ctx),
     table: tableFor(st.universe, candles, new Set(st.pf.positions.map(p => p.symbol))),
   };
   const { data: ai, provider } = await askAI(b, [{ role: 'system', content: SYSTEM }, { role: 'user', content: decisionPrompt(kind, data) }]);
@@ -409,7 +469,24 @@ async function decide(b, ctx, st, kind) {
     const p = positions.find(x => x.symbol === String(a.symbol || '').toUpperCase());
     if (p && Number(a.stop) > 0 && Number(a.stop) < (prices[p.symbol] || Infinity)) head.unshift(`${stamp} · AYAR · ${p.symbol} · stop ${tl(Number(a.stop))}${Number(a.target) > (prices[p.symbol] || 0) ? ' · hedef ' + tl(Number(a.target)) : ''} · ${clean(a.reason, 120)}`);
   }
-  return { head, orders: Array.isArray(ai.orders) ? ai.orders : [], provider, prices };
+  const universe = new Set(st.universe.map(u => u.symbol));
+  const sym = x => String(x || '').toUpperCase().replace(/^BIST:/, '');
+  const watch = (Array.isArray(ai.watchlist) ? ai.watchlist : []).map(sym).filter(s => universe.has(s)).slice(0, 12);
+  const levels = (Array.isArray(ai.levels) ? ai.levels : []).map(l => ({ symbol: sym(l.symbol), support: (l.support || []).map(Number), resistance: (l.resistance || []).map(Number) }))
+    .filter(l => universe.has(l.symbol) && prices[l.symbol] > 0)
+    // Sanity: support below and resistance above the price, within ±30%.
+    .map(l => ({ ...l, support: l.support.filter(p => p > 0 && p < prices[l.symbol] && p > prices[l.symbol] * 0.7), resistance: l.resistance.filter(p => p > prices[l.symbol] && p < prices[l.symbol] * 1.3) }))
+    .slice(0, 14);
+  if (watch.length) head.unshift(`${stamp} · İZLEME · ${watch.join(', ')}`);
+  return { head, orders: Array.isArray(ai.orders) ? ai.orders : [], provider, prices, watch, levels };
+}
+
+// Watchlist = what the AI watches + what is held; drawings = its levels + a long-position box per holding.
+async function refreshChart(b, ctx, st, prices, d) {
+  const held = positionView(st, prices);
+  const watch = [...held.map(p => p.symbol), ...(d ? d.watch : await readWatch(b, ctx))];
+  const boxes = held.filter(p => p.stop && p.target).map(p => ({ symbol: p.symbol, entry: p.cost, target: p.target, stop: p.stop }));
+  return syncChart(b, ctx, { watch, levels: d ? d.levels : null, boxes });
 }
 
 // Stops and targets (set by the AI) are enforced on every tick without asking the AI again.
@@ -465,7 +542,8 @@ async function tick(b, ctx) {
       return `${stamp} · EMİR · ${sell ? 'SAT' : 'AL'} · ${String(o.symbol || '').toUpperCase().replace(/^BIST:/, '')} · %${sell ? (Number(o.sell_pct) || 100) : (Number(o.budget_pct) || 10)}${Number(o.stop) > 0 ? ' · stop ' + tl(Number(o.stop)) : ''}${Number(o.target) > 0 ? ' · hedef ' + tl(Number(o.target)) : ''} · ${clean(o.reason, 140)}`;
     });
     await save([...orders.reverse(), ...d.head]);
-    return `açılış seansı: ${orders.length} emir (${d.provider}) · ${summary()}`;
+    const chart = await refreshChart(b, ctx, st, prices, d);
+    return `açılış seansı: ${orders.length} emir, ${d.watch.length} hisse takipte (${d.provider})${chart === 'ok' ? '' : ' · grafik: ' + chart} · ${summary()}`;
   }
 
   if (ph === 'session') {
@@ -484,13 +562,19 @@ async function tick(b, ctx) {
     // 3) AI review at most once an hour (not in the last 10 minutes of the session).
     const last = decisionsToday[0];
     const sinceLast = last ? c.minutes - (Number(last.time.slice(0, 2)) * 60 + Number(last.time.slice(3))) : Infinity;
-    if (sinceLast >= 60 && c.minutes <= 17 * 60 + 45) {
-      const d = await decide(b, ctx, st, 'session');
+    let d = null;
+    // ROBOT_TRADER_SIMDI=1 (local tests only) asks the AI now instead of waiting for the hourly slot.
+    if ((sinceLast >= 60 || process.env.ROBOT_TRADER_SIMDI === '1') && c.minutes <= 17 * 60 + 45) {
+      d = await decide(b, ctx, st, 'session');
       const r = await execute(b, ctx, st, d.orders, d.prices, '', d.provider);
       lines.unshift(...r.lines, ...d.head); notes.push(`karar (${d.provider})`, ...r.done);
     }
-    if (lines.length) await save(lines);
-    return `seans · ${notes.length ? notes.join(', ') : 'işlem yok'} · ${summary()}`;
+    const traded = notes.some(n => /^(AL|SAT) /.test(n));
+    if (lines.length) { await save(lines); st.entries = parseJournal([...lines, ...st.journal.lines]); }
+    // Markets page: watchlist, level lines and position boxes after a decision or a trade.
+    let chart = 'ok';
+    if (d || traded) { if (traded) st.pf = await readPortfolio(b, ctx); chart = await refreshChart(b, ctx, st, prices, d); }
+    return `seans · ${notes.length ? notes.join(', ') : 'işlem yok'}${chart === 'ok' ? '' : ' · grafik: ' + chart} · ${summary()}`;
   }
 
   // Closed: weekly reflection (Friday evening or the weekend) or a first strategy when there is none.

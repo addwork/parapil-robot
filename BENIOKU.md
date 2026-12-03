@@ -44,6 +44,9 @@ noktası üzerinden Groq'a sorar; Groq yanıt vermezse veya bozuk yanıt verirse
 - **Değişmeyen sınırlar:** yalnız nakit (kaldıraç/açığa satış yok), en fazla 8 pozisyon, pozisyon başına özsermayenin
   en fazla %25'i, kararda en fazla 4 emir, günde en fazla 6 alım. Aşan emirler uygulanmaz, deftere not düşülür.
 - Defter: "Trader defteri (robot)" notu (her işlem ve gerekçesi). Uç noktada günlük 80 çağrı sınırı vardır.
+- **Piyasalar sayfası:** yapay zekânın takip ettiği hisseler "Trader takip (robot)" izleme listesinde; destek (yeşil) ve
+  direnç (kırmızı) çizgilerini ve her pozisyon için giriş/hedef/stop kutusunu grafiğe çizer. Robot yalnızca kendi
+  listesini ve kimliği `d-robot-` ile başlayan çizimlerini değiştirir.
 
 Robotun öğeleri "Robot …" başlığından ya da "(robot)" / "· robot" ekinden tanınır. Eski verileri budama henüz yok;
 günlük harcamalar ayda yaklaşık 90 kayıt biriktirir.
