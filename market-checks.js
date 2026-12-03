@@ -45,7 +45,8 @@ async function liveWatch(b, ctx) {
   const first = await marketSnapshot(b);
   const heapStart = first.heap; let heapMax = first.heap || 0; const nodesStart = first.nodes; let nodesMax = first.nodes;
   let lastPrices = first.prices, lastPriceChange = Date.now(), priceUpdates = 0, samples = 0, liveSamples = 0, badStateSamples = 0;
-  let lastAction = Date.now(), lastTour = Date.now(), tours = 0;
+  let lastAction = Date.now(), lastTour = Date.now(), tours = 0, lastTrader = 0, lastTraderNote = '';
+  const traderNotes = [];
   const symbols = Object.keys(first.prices).slice(0, 8);
   while (istanbulNow().minutes < untilMinutes && Date.now() - started < 345 * 60000) {
     await sleep(30000);
@@ -74,6 +75,13 @@ async function liveWatch(b, ctx) {
       await b.click('.market-watch-item[data-symbol-id="' + id + '"]').catch(() => {});
       if (Math.random() < 0.4) await clickRange(b, ['1D', '1W', '1M', '1D'][Math.floor(Math.random() * 4)]);
     }
+    // Virtual trader: pre-open orders, fills, stops and hourly AI reviews (it decides what is due itself).
+    if (ctx.traderTick && Date.now() - lastTrader > 5 * 60000) {
+      lastTrader = Date.now();
+      const note = await ctx.traderTick(b, ctx).catch(error => { report('trader:' + error.message.slice(0, 40), 'Sanal trader: ' + error.message); return ''; });
+      if (note && note !== lastTraderNote) { traderNotes.push(note); lastTraderNote = note; }
+      await openMarkets(b, ctx).catch(error => report('reopen', 'Piyasalar yeniden açılamadı: ' + error.message));
+    }
     if (ctx.hourlyTour && Date.now() - lastTour > 60 * 60000) {
       lastTour = Date.now(); tours++;
       await ctx.hourlyTour(b, report).catch(error => report('tour', 'Ara tur yarım kaldı: ' + error.message));
@@ -82,7 +90,7 @@ async function liveWatch(b, ctx) {
   }
   const minutes = Math.round((Date.now() - started) / 60000);
   const livePct = samples ? Math.round(liveSamples / samples * 100) : 0;
-  return `${minutes} dk izlendi · ${priceUpdates} fiyat güncellemesi · canlı durum %${livePct} · bellek ${heapStart ?? '?'}→${heapMax || '?'} MB · öğe ${nodesStart}→${nodesMax} · ${tours} ara tur`;
+  return `${minutes} dk izlendi · ${priceUpdates} fiyat güncellemesi · canlı durum %${livePct} · bellek ${heapStart ?? '?'}→${heapMax || '?'} MB · öğe ${nodesStart}→${nodesMax} · ${tours} ara tur${traderNotes.length ? ' · trader: ' + traderNotes.slice(-4).join(' | ') : ''}`;
 }
 
 // Outside trading hours the BIST symbol should show "market closed" with a last price.

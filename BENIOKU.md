@@ -31,6 +31,20 @@ Hesap gerçek bir üye gibi veri biriktirir. Her adım sitede ne olduğuna bakar
 - **Vadesi gelenleri öde:** robotun vadesi bugüne kadar gelmiş bekleyen ödemelerinden en fazla 3'ünü öder.
 - **Kalıcı notlar ve hedefler:** 3 not, 2 hedef.
 
+### Sanal trader (`trader.js`)
+
+Robot, ayrı bir "Robot yatırım hesabı" (250.000 ₺ sanal sermaye) ile BIST 100 hisselerinde gerçek bir trader gibi
+alım-satım yapar. **Kararları yapay zekâ verir:** robot verileri toplar (BIST 100 + XU100, getiriler, SMA, RSI, MACD,
+ATR, 52 hafta konumu, hacim; portföy ve geçmiş işlemler), sitenin yalnızca robota açık `api_robot_trader_ai.php` uç
+noktası üzerinden Groq'a sorar; Groq yanıt vermezse veya bozuk yanıt verirse Gemini devreye girer.
+
+- **09:40–09:57 açılış seansı:** dünkü kapanışlarla karar → deftere "EMİR"; seans açılınca açılış fiyatından gerçekleşir.
+- **Seans içi:** 5 dakikada bir yapay zekânın koyduğu stop/hedef kontrolü; saatte bir yeni yapay zekâ değerlendirmesi.
+- **Haftalık:** cuma akşamı / hafta sonu kendi sonuçlarına bakar, "Strateji defteri (robot)" notunu yeniden yazar.
+- **Değişmeyen sınırlar:** yalnız nakit (kaldıraç/açığa satış yok), en fazla 8 pozisyon, pozisyon başına özsermayenin
+  en fazla %25'i, kararda en fazla 4 emir, günde en fazla 6 alım. Aşan emirler uygulanmaz, deftere not düşülür.
+- Defter: "Trader defteri (robot)" notu (her işlem ve gerekçesi). Uç noktada günlük 80 çağrı sınırı vardır.
+
 Robotun öğeleri "Robot …" başlığından ya da "(robot)" / "· robot" ekinden tanınır. Eski verileri budama henüz yok;
 günlük harcamalar ayda yaklaşık 90 kayıt biriktirir.
 
@@ -46,7 +60,7 @@ izlemesi atlanır.
 
 | Ne zaman | Mod | Tarayıcı |
 |---|---|---|
-| Hafta içi 10:05–13:00 | Canlı izleme (seans boyunca Piyasalar açık; saat başı tüm site turu) | Firefox |
+| Hafta içi 09:38–13:00 | Canlı izleme (açılış seansı dahil; sanal trader, saat başı tüm site turu) | Firefox |
 | Hafta içi 13:05–kapanış+10 dk | Canlı izleme | Edge |
 | Hafta içi 18:30 ve 22:00 | Kapalı piyasa turu | Firefox + Edge |
 | Her gün 05:30 | Kapalı piyasa turu (gece veri işlerinden sonra) | Firefox |

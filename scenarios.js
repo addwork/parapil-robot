@@ -6,6 +6,7 @@ const { sleep } = require('./driver');
 const { liveWatch, closedMarketCheck } = require('./market-checks');
 const { featureSteps } = require('./site-features');
 const { lifeSteps } = require('./life');
+const { traderStep, traderTick } = require('./trader');
 
 async function login(b, ctx) {
   await b.goto(ctx.base + 'auth.php');
@@ -88,6 +89,7 @@ function siteSteps() {
   return [
     { name: 'Dashboard', run: (b, c) => viewPage(b, c, 'dashboard.php') },
     ...lifeSteps(),
+    traderStep,
     ...featureSteps(),
     { name: 'Varlıklar', run: (b, c) => viewPage(b, c, 'assets.php') },
   ];
@@ -101,9 +103,9 @@ function plan(mode = 'rutin') {
   const loginStep = { name: 'Giriş', run: login, critical: true };
   if (mode === 'izleme') {
     const hourlyTour = ctx => async (b, report) => {
-      for (const step of siteSteps()) await step.run(b, ctx).catch(error => report('tour:' + step.name, step.name + ' başarısız: ' + error.message));
+      for (const step of siteSteps().filter(s => s !== traderStep)) await step.run(b, ctx).catch(error => report('tour:' + step.name, step.name + ' başarısız: ' + error.message));
     };
-    return [loginStep, { name: 'Canlı izleme', run: (b, ctx) => liveWatch(b, { ...ctx, hourlyTour: hourlyTour(ctx) }) }];
+    return [loginStep, { name: 'Canlı izleme', run: (b, ctx) => liveWatch(b, { ...ctx, hourlyTour: hourlyTour(ctx), traderTick }) }];
   }
   const steps = [loginStep, ...siteSteps(), { name: 'Piyasalar rutini', run: marketsRoutine }];
   if (mode === 'kapali') steps.splice(steps.length - 1, 0, { name: 'Kapalı piyasa kontrolü', run: closedMarketCheck });
