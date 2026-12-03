@@ -38,12 +38,9 @@ alım-satım yapar. **Kararları yapay zekâ verir:** robot verileri toplar (BIS
 ATR, 52 hafta konumu, hacim; portföy ve geçmiş işlemler), sitenin yalnızca robota açık `api_robot_trader_ai.php` uç
 noktası üzerinden Gemini'ye sorar; Gemini yanıt vermezse veya bozuk yanıt verirse Groq devreye girer.
 
-- **09:40–09:57 açılış seansı:** dünkü kapanışlarla karar → deftere "EMİR"; seans açılınca açılış fiyatından gerçekleşir.
-- **Seans içi:** 5 dakikada bir yapay zekânın koyduğu stop/hedef kontrolü; saatte bir yeni yapay zekâ değerlendirmesi
-  (takip ettiği ve elindeki hisselerin 15 dakikalık gün içi verisiyle).
-- **Anlık tetik:** takip edilen bir hisse robotun çizdiği destek/direnci kırarsa veya son değerlendirmeden beri %3
-  oynarsa saati beklemeden yapay zekâya sorulur (en az 15 dk arayla, günde en fazla 10).
-- **Kapanış (17:46–17:55):** pozisyonları yarına taşıma ya da kapatma kararı.
+- **Ritim (kısa vadeli swing, 1–2 gün):** gün içi al-sat yok. Akşam 18:30 sonrası piyasa kapalıyken yapay zekâ günün
+  verileriyle analiz yapar ve ertesi seans için emir (EMİR) verir; gündüz 10:05 ziyaretinde emirler açılış fiyatından
+  gerçekleşir ve stop/hedefler kontrol edilir. Kapanışta stopun altında kalan pozisyon için satış emri verilir.
 - **Haftalık:** cuma akşamı / hafta sonu kendi sonuçlarına bakar, "Strateji defteri (robot)" notunu yeniden yazar.
 - **Değişmeyen sınırlar:** yalnız nakit (kaldıraç/açığa satış yok), en fazla 8 pozisyon, pozisyon başına özsermayenin
   en fazla %25'i, kararda en fazla 4 emir, günde en fazla 6 alım. Aşan emirler uygulanmaz, deftere not düşülür.
@@ -67,9 +64,9 @@ izlemesi atlanır.
 
 | Ne zaman | Mod | Tarayıcı |
 |---|---|---|
-| Hafta içi 09:38–13:00 | Canlı izleme (açılış seansı dahil; sanal trader, saat başı tüm site turu) | Firefox |
-| Hafta içi 13:05–kapanış+10 dk | Canlı izleme | Edge |
-| Hafta içi 18:30 ve 22:00 | Kapalı piyasa turu | Firefox + Edge |
+| Hafta içi 10:05–10:35 | Kısa canlı kontrol (sanal trader akşam emirlerini gerçekleştirir, stop/hedef) | Firefox |
+| Hafta içi 18:30 | Kapalı piyasa turu + trader akşam analizi | Firefox + Edge |
+| Hafta içi 20:30, 22:00, 00:30 | Kapalı piyasa turu | Edge / Firefox / Edge |
 | Her gün 05:30 | Kapalı piyasa turu (gece veri işlerinden sonra) | Firefox |
 | Hafta sonu 11:00, 17:00, 22:00 | Kapalı piyasa turu | Firefox + Edge |
 
