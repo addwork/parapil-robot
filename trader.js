@@ -1,5 +1,5 @@
 // AI virtual BIST trader. The robot gathers market data (BIST 100 + XU100, technical indicators) and its own
-// portfolio; the AI (Groq, Gemini as backup – via the site's robot-only endpoint api_robot_trader_ai.php)
+// portfolio; the AI (Gemini, Groq as backup – via the site's robot-only endpoint api_robot_trader_ai.php)
 // decides what to buy and sell, sets stops/targets and writes its own strategy, which it revises from results.
 // Trades are portfolio records on the robot's Parapil account (asset create / "Satış Gir" with a linked cash
 // account), so they also exercise those features. Nothing goes to a real broker.
@@ -215,7 +215,7 @@ async function sellOnSite(b, ctx, position, lots, price, reason) {
 }
 
 // ---- Market data through the site's own APIs (robot session); candles are cached for the whole run ----
-const memory = { candles: {}, universe: [], universeAt: 0 };
+const memory = { candles: {}, universe: [], universeAt: 0, lastPrices: {}, decisionPrices: {} };
 
 async function fetchUniverse(b, ctx) {
   if (Date.now() - memory.universeAt < 60000 && memory.universe.length) return memory.universe;
@@ -261,7 +261,13 @@ Değiştiremeyeceğin sınırlar (aşan emirler uygulanmaz):
 Yalnızca verilen sayıları kullan; veri uydurma. Yanıtın tek bir JSON nesnesi olsun; metinleri Türkçe yaz.`;
 
 function decisionPrompt(kind, d) {
-  return `${kind === 'preopen' ? 'Açılış seansı (emir toplama). Emirlerin seans açılınca açılış fiyatından gerçekleşir; fiyatlar dünkü kapanıştır.' : 'Seans içi değerlendirme. Emirlerin şimdiki fiyattan gerçekleşir.'}
+  const intro = {
+    preopen: 'Açılış seansı (emir toplama). Emirlerin seans açılınca açılış fiyatından gerçekleşir; fiyatlar dünkü kapanıştır.',
+    session: 'Seans içi saatlik değerlendirme. Emirlerin şimdiki fiyattan gerçekleşir.',
+    trigger: `ANLIK TETİK — saatlik değerlendirmeyi beklemeden sana soruluyor: ${d.trigger}. Gerekirse hemen işlem yap; gerekmiyorsa hiçbir şey yapmamak da geçerli. Emirlerin şimdiki fiyattan gerçekleşir.`,
+    close: 'Kapanışa az kaldı (kapanış seansı 18:00–18:10). Hangi pozisyonları yarına taşıyacağına, hangilerini bugün kapatacağına karar ver. Emirlerin şimdiki fiyattan gerçekleşir.',
+  }[kind];
+  return `${intro}
 Saat: ${d.now}
 
 STRATEJİ DEFTERİN:
@@ -277,6 +283,10 @@ ${d.recent.length ? d.recent.join('\n') : '(yok)'}
 PİYASA (XU100): ${JSON.stringify(d.index)}
 
 TAKİP LİSTEN (Piyasalar'daki "Trader takip (robot)" listesi): ${d.watch.length ? d.watch.join(', ') : '(boş)'}
+
+GÜN İÇİ (15 dakikalık mumlar, takip listen ve eldekiler) — alanlar: s, acilis, yuksek, dusuk, son, gun=açılıştan beri %, s1=son 1 saat %,
+konum=gün aralığındaki yer %, ort=gün içi ortalama fiyat, ortUstu=son fiyat ortalamanın üstünde (1/0):
+${d.intraday || '(seans henüz başlamadı)'}
 
 BIST 100 — alanlar: s=sembol, p=fiyat, d1/d5/d20/d60=getiri %, m20/m50=SMA20/SMA50'ye uzaklık %, up50=SMA50 yükseliyor (1/0),
 rsi, macd=MACD histogram, macdUp=histogram büyüyor (1/0), atr=ATR % , r52=52 hafta aralığındaki konum %, v=5 günlük/20 günlük hacim, durum=ELDE ise portföyde:
@@ -403,6 +413,57 @@ async function readWatch(b, ctx) {
   return b.eval(`fetch('api_market_workspace.php', { credentials: 'same-origin' }).then(r => r.json()).then(j => { const ws = j.workspace; const v = ws && (ws.views || []).find(x => x.id === ws.activeViewId) || (ws && ws.views || [])[0]; const l = v && (v.state.watchlists || []).find(x => x.id === ${JSON.stringify(WATCH.id)}); return l ? l.items.map(i => String(i).replace(/^BIST:/, '')) : []; }).catch(() => [])`, 30000);
 }
 
+// The robot's own level lines on the charts: { SYMBOL: [{ price, kind: 'support'|'resistance' }] }.
+async function readLevels(b) {
+  return b.eval(`fetch('api_market_workspace.php', { credentials: 'same-origin' }).then(r => r.json()).then(j => { const ws = j.workspace; const v = ws && (ws.views || []).find(x => x.id === ws.activeViewId) || (ws && ws.views || [])[0]; const out = {}; for (const d of (v && v.state.drawings) || []) { if (!String(d.id || '').startsWith('d-robot-') || d.type !== 'hline') continue; const s = String(d.symbolId).replace(/^BIST:/, ''); (out[s] = out[s] || []).push({ price: Number(d.price), kind: d.color === ${JSON.stringify(COLORS.support)} ? 'support' : 'resistance' }); } return out; }).catch(() => ({}))`, 30000);
+}
+
+// Today's 15-minute picture for a few symbols (the AI's watchlist and holdings).
+async function intradayTable(b, symbols) {
+  if (!symbols.length) return '';
+  const today = isoDay();
+  const rows = await b.eval(`(async () => {
+    const out = []; const list = ${JSON.stringify(symbols.slice(0, 20))};
+    const day = t => new Date(t * 1000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
+    for (const s of list) {
+      try {
+        const j = await fetch('api_market_history.php?symbol=' + encodeURIComponent(s) + '&exchange=BIST&range=15MIN', { credentials: 'same-origin' }).then(r => r.json());
+        const c = (j.candles || []).filter(x => day(x.time) === ${JSON.stringify(today)} && x.close > 0);
+        if (!c.length) continue;
+        const open = c[0].open || c[0].close, last = c[c.length - 1].close, hi = Math.max(...c.map(x => x.high)), lo = Math.min(...c.map(x => x.low));
+        const vol = c.reduce((a, x) => a + (x.volume || 0), 0);
+        const avg = vol > 0 ? c.reduce((a, x) => a + (x.high + x.low + x.close) / 3 * (x.volume || 0), 0) / vol : c.reduce((a, x) => a + (x.high + x.low + x.close) / 3, 0) / c.length;
+        const hourAgo = c[Math.max(0, c.length - 5)].close;
+        const r1 = x => Math.round(x * 10) / 10, r2 = x => Math.round(x * 100) / 100;
+        out.push([s, r2(open), r2(hi), r2(lo), r2(last), r1((last / open - 1) * 100), r1((last / hourAgo - 1) * 100), r1((last - lo) / ((hi - lo) || 1) * 100), r2(avg), last > avg ? 1 : 0].join(','));
+      } catch (e) {}
+    }
+    return out;
+  })()`, 180000);
+  return rows.length ? 's,acilis,yuksek,dusuk,son,gun,s1,konum,ort,ortUstu\n' + rows.join('\n') : '';
+}
+
+// Event triggers between hourly reviews: a robot level crossed since the last tick, or a ≥3% move since
+// the AI last looked at the symbol. Prices from previous ticks live in memory (per GitHub run).
+async function findTriggers(b, st, prices, watch) {
+  const symbols = [...new Set([...st.pf.positions.map(p => p.symbol), ...watch])];
+  const levels = await readLevels(b);
+  const hits = [];
+  for (const s of symbols) {
+    const p = prices[s]; if (!(p > 0)) continue;
+    const prev = memory.lastPrices[s];
+    if (prev > 0) for (const l of levels[s] || []) {
+      if (l.kind === 'resistance' && prev < l.price && p >= l.price) hits.push(`${s} ${tl(l.price)} direncini yukarı kırdı (${tl(p)})`);
+      if (l.kind === 'support' && prev > l.price && p <= l.price) hits.push(`${s} ${tl(l.price)} desteğini aşağı kırdı (${tl(p)})`);
+    }
+    const base = memory.decisionPrices[s];
+    if (base > 0 && Math.abs(p / base - 1) >= 0.03) hits.push(`${s} son değerlendirmeden beri ${p > base ? '+' : ''}${tl((p / base - 1) * 100)}% (${tl(base)} → ${tl(p)})`);
+    else if (!base) memory.decisionPrices[s] = p;
+    memory.lastPrices[s] = p;
+  }
+  return hits;
+}
+
 // plan: { watch: [symbols], levels: [{symbol, support, resistance}] | null, boxes: [{symbol, entry, target, stop}] }
 // levels === null keeps the robot's existing level lines (only position boxes are refreshed).
 async function syncChart(b, ctx, plan) {
@@ -447,20 +508,26 @@ async function syncChart(b, ctx, plan) {
   })()`, 60000);
 }
 
-async function decide(b, ctx, st, kind) {
+async function decide(b, ctx, st, kind, extra = {}) {
   const prices = Object.fromEntries(st.universe.map(u => [u.symbol, u.price]));
   const candles = await fetchCandles(b, st.universe.map(u => u.symbol));
   const positions = positionView(st, prices);
   const today = isoDay();
+  const watchNow = await readWatch(b, ctx);
   const data = {
     now: `${today} ${clock().hhmm}`, strategy: st.strategy, cash: st.pf.cash.value, equity: equityOf(st, prices),
     buysToday: st.entries.filter(e => e.kind === 'trade' && e.side === 'AL' && e.day === today).length,
-    positions, recent: st.journal.lines.slice(0, 25), index: await indexView(b), watch: await readWatch(b, ctx),
+    positions, recent: st.journal.lines.slice(0, 25), index: await indexView(b), watch: watchNow,
     table: tableFor(st.universe, candles, new Set(st.pf.positions.map(p => p.symbol))),
+    intraday: kind === 'preopen' ? '' : await intradayTable(b, [...new Set([...positions.map(p => p.symbol), ...watchNow])]),
+    trigger: extra.trigger || '',
   };
   const { data: ai, provider } = await askAI(b, [{ role: 'system', content: SYSTEM }, { role: 'user', content: decisionPrompt(kind, data) }]);
+  // Prices the AI has now seen: the ≥3% trigger is measured from here.
+  for (const s of new Set([...positions.map(p => p.symbol), ...watchNow, ...(Array.isArray(ai.watchlist) ? ai.watchlist.map(x => String(x).toUpperCase()) : [])])) if (prices[s] > 0) memory.decisionPrices[s] = prices[s];
   const stamp = `${today} ${clock().hhmm}`;
-  const head = [`${stamp} · KARAR · ${provider} · ${kind === 'preopen' ? 'açılış seansı' : 'seans içi'} · ${clean(ai.market_view, 240)}`];
+  const label = { preopen: 'açılış seansı', session: 'seans içi', trigger: 'tetik: ' + clean(extra.trigger, 120), close: 'kapanış' }[kind];
+  const head = [`${stamp} · KARAR · ${provider} · ${label} · ${clean(ai.market_view, 240)}`];
   if (!st.strategy && ai.strategy) {
     await writeNote(b, ctx, STRATEGY_TITLE, [`${stamp} · ${provider} · ilk strateji`, '', ...String(ai.strategy).split('\n')]);
     st.strategy = String(ai.strategy);
@@ -527,7 +594,7 @@ async function tick(b, ctx) {
   const prices = Object.fromEntries(st.universe.map(u => [u.symbol, u.price]));
   const summary = () => `${st.pf.positions.length}/${LIMITS.positions} pozisyon · nakit ${tl(st.pf.cash.value)} ₺ · özsermaye ${tl(equityOf(st, prices))} ₺ (${tl((equityOf(st, prices) / START_CAPITAL - 1) * 100)}%)`;
   if (!st.journal.exists) {
-    st.journal.lines = [`${today} ${c.hhmm} · Başlangıç · ${tl(START_CAPITAL)} ₺ sanal sermaye. Kararları yapay zekâ verir (Groq, yedek Gemini).`];
+    st.journal.lines = [`${today} ${c.hhmm} · Başlangıç · ${tl(START_CAPITAL)} ₺ sanal sermaye. Kararları yapay zekâ verir (Gemini, yedek Groq).`];
     await writeNote(b, ctx, JOURNAL_TITLE, st.journal.lines);
   }
   const decisionsToday = st.entries.filter(e => e.kind === 'decision' && e.day === today);
@@ -562,13 +629,24 @@ async function tick(b, ctx) {
     // 3) AI review at most once an hour (not in the last 10 minutes of the session).
     const last = decisionsToday[0];
     const sinceLast = last ? c.minutes - (Number(last.time.slice(0, 2)) * 60 + Number(last.time.slice(3))) : Infinity;
-    let d = null;
-    // ROBOT_TRADER_SIMDI=1 (local tests only) asks the AI now instead of waiting for the hourly slot.
-    if ((sinceLast >= 60 || process.env.ROBOT_TRADER_SIMDI === '1') && c.minutes <= 17 * 60 + 45) {
-      d = await decide(b, ctx, st, 'session');
-      const r = await execute(b, ctx, st, d.orders, d.prices, '', d.provider);
-      lines.unshift(...r.lines, ...d.head); notes.push(`karar (${d.provider})`, ...r.done);
+    let d = null, kind = null, extra = {};
+    // 3a) Closing: one decision between 17:46 and 17:55 (carry positions overnight or close them).
+    const closingDone = decisionsToday.some(e => e.line.includes('· kapanış ·'));
+    if (c.minutes >= 17 * 60 + 46 && !closingDone) kind = 'close';
+    // 3b) Hourly review (ROBOT_TRADER_SIMDI=1 forces it in local tests).
+    else if ((sinceLast >= 60 || process.env.ROBOT_TRADER_SIMDI === '1') && c.minutes <= 17 * 60 + 45) kind = 'session';
+    // 3c) Event triggers in between: level breaks and sharp moves (≥ 15 min apart, ≤ 10 a day).
+    else if (c.minutes <= 17 * 60 + 45) {
+      const hits = await findTriggers(b, st, prices, await readWatch(b, ctx));
+      const triggersToday = decisionsToday.filter(e => e.line.includes('· tetik:')).length;
+      if (hits.length && sinceLast >= 15 && triggersToday < 10) { kind = 'trigger'; extra = { trigger: hits.slice(0, 4).join('; ') }; }
     }
+    if (kind) {
+      d = await decide(b, ctx, st, kind, extra);
+      const r = await execute(b, ctx, st, d.orders, d.prices, '', d.provider);
+      lines.unshift(...r.lines, ...d.head); notes.push(`${kind === 'trigger' ? 'tetik' : kind === 'close' ? 'kapanış kararı' : 'karar'} (${d.provider})`, ...r.done);
+    } else if (!Object.keys(memory.lastPrices).length) await findTriggers(b, st, prices, await readWatch(b, ctx)); // seed prices for the next tick
+    for (const s of Object.keys(memory.lastPrices)) if (prices[s] > 0) memory.lastPrices[s] = prices[s];
     const traded = notes.some(n => /^(AL|SAT) /.test(n));
     if (lines.length) { await save(lines); st.entries = parseJournal([...lines, ...st.journal.lines]); }
     // Markets page: watchlist, level lines and position boxes after a decision or a trade.

@@ -36,10 +36,14 @@ Hesap gerçek bir üye gibi veri biriktirir. Her adım sitede ne olduğuna bakar
 Robot, ayrı bir "Robot yatırım hesabı" (250.000 ₺ sanal sermaye) ile BIST 100 hisselerinde gerçek bir trader gibi
 alım-satım yapar. **Kararları yapay zekâ verir:** robot verileri toplar (BIST 100 + XU100, getiriler, SMA, RSI, MACD,
 ATR, 52 hafta konumu, hacim; portföy ve geçmiş işlemler), sitenin yalnızca robota açık `api_robot_trader_ai.php` uç
-noktası üzerinden Groq'a sorar; Groq yanıt vermezse veya bozuk yanıt verirse Gemini devreye girer.
+noktası üzerinden Gemini'ye sorar; Gemini yanıt vermezse veya bozuk yanıt verirse Groq devreye girer.
 
 - **09:40–09:57 açılış seansı:** dünkü kapanışlarla karar → deftere "EMİR"; seans açılınca açılış fiyatından gerçekleşir.
-- **Seans içi:** 5 dakikada bir yapay zekânın koyduğu stop/hedef kontrolü; saatte bir yeni yapay zekâ değerlendirmesi.
+- **Seans içi:** 5 dakikada bir yapay zekânın koyduğu stop/hedef kontrolü; saatte bir yeni yapay zekâ değerlendirmesi
+  (takip ettiği ve elindeki hisselerin 15 dakikalık gün içi verisiyle).
+- **Anlık tetik:** takip edilen bir hisse robotun çizdiği destek/direnci kırarsa veya son değerlendirmeden beri %3
+  oynarsa saati beklemeden yapay zekâya sorulur (en az 15 dk arayla, günde en fazla 10).
+- **Kapanış (17:46–17:55):** pozisyonları yarına taşıma ya da kapatma kararı.
 - **Haftalık:** cuma akşamı / hafta sonu kendi sonuçlarına bakar, "Strateji defteri (robot)" notunu yeniden yazar.
 - **Değişmeyen sınırlar:** yalnız nakit (kaldıraç/açığa satış yok), en fazla 8 pozisyon, pozisyon başına özsermayenin
   en fazla %25'i, kararda en fazla 4 emir, günde en fazla 6 alım. Aşan emirler uygulanmaz, deftere not düşülür.
