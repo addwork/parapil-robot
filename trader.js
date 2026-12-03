@@ -218,6 +218,8 @@ async function sellOnSite(b, ctx, position, lots, price, reason) {
 }
 
 // ---- Market data through the site's own APIs (robot session); candles are cached for the whole run ----
+// Daily candles use preview=1: served from the site's cache without starting a background provider refresh
+// (100 refreshes at once used to fill the hosting's concurrent-process limit and slow the whole site).
 const memory = { candles: {}, universe: [], universeAt: 0, lastPrices: {}, decisionPrices: {} };
 
 async function fetchUniverse(b, ctx) {
@@ -233,8 +235,8 @@ async function fetchCandles(b, symbols) {
   if (need.length) {
     const got = await b.eval(`(async () => {
       const out = {}; const list = ${JSON.stringify(need)};
-      const one = async s => { try { const j = await fetch('api_market_history.php?symbol=' + encodeURIComponent(s) + '&exchange=BIST&range=1D', { credentials: 'same-origin' }).then(r => r.json()); out[s] = j.success ? j.candles.slice(-260).map(c => ({ time: c.time, high: c.high, low: c.low, close: c.close, volume: c.volume })) : []; } catch (e) { out[s] = []; } };
-      for (let i = 0; i < list.length; i += 4) await Promise.all(list.slice(i, i + 4).map(one));
+      const one = async s => { try { const j = await fetch('api_market_history.php?symbol=' + encodeURIComponent(s) + '&exchange=BIST&range=1D&preview=1', { credentials: 'same-origin' }).then(r => r.json()); out[s] = j.success ? j.candles.slice(-260).map(c => ({ time: c.time, high: c.high, low: c.low, close: c.close, volume: c.volume })) : []; } catch (e) { out[s] = []; } };
+      for (let i = 0; i < list.length; i += 2) await Promise.all(list.slice(i, i + 2).map(one));
       return out;
     })()`, 300000);
     Object.assign(memory.candles, got);
@@ -401,7 +403,7 @@ function tableFor(universe, candles, held) {
 }
 
 async function indexView(b) {
-  const got = await b.eval(`fetch('api_market_history.php?symbol=XU100&exchange=BIST&range=1D', { credentials: 'same-origin' }).then(r => r.json()).then(j => j.success ? j.candles.slice(-260).map(c => ({ time: c.time, high: c.high, low: c.low, close: c.close, volume: c.volume })) : []).catch(() => [])`, 60000);
+  const got = await b.eval(`fetch('api_market_history.php?symbol=XU100&exchange=BIST&range=1D&preview=1', { credentials: 'same-origin' }).then(r => r.json()).then(j => j.success ? j.candles.slice(-260).map(c => ({ time: c.time, high: c.high, low: c.low, close: c.close, volume: c.volume })) : []).catch(() => [])`, 60000);
   const a = analyse(got, 0);
   return a ? { fiyat: a.price, d1: a.ch1, d5: a.ch5, d20: a.ch20, d60: a.ch60, m50: a.vsSma50, sma50_yukseliyor: a.sma50Rising, rsi: a.rsi } : 'veri yok';
 }
