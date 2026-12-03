@@ -192,6 +192,9 @@ async function buyOnSite(b, ctx, symbol, lots, price) {
   else await b.eval(`(() => { const box = document.getElementById('stockSuggest'); if (box) box.style.display = 'none'; return true; })()`);
   await b.fill('#assetAmount', String(lots));
   await b.fill('#costPrice', tl(price));
+  // The site warns when this code is already in the portfolio; the robot keeps its own separate record.
+  await sleep(400);
+  await b.eval(`(() => { const r = document.querySelector('#assetDuplicateNotice input[name="asset_duplicate_mode"][value="separate"]'); if (r && !r.checked) r.click(); return true; })()`);
   if (!(await pickByText(b, '#linkedCashAccount', CASH_TITLE))) throw new Error('Alımda yatırım hesabı seçilemedi');
   await b.click('#assetForm button[type="submit"]');
   await sleep(4500);

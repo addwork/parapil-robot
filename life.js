@@ -52,6 +52,9 @@ async function portfolio(b, ctx) {
     else await b.eval(`(() => { const box = document.querySelector(${JSON.stringify(codeField[1])}); if (box) box.style.display = 'none'; document.querySelector(${JSON.stringify(codeField[0])}).blur(); return true; })()`);
   }
   if (asset.currency) await b.select('#currencyCode', asset.currency);
+  // The site warns when this code is already in the portfolio; the robot keeps its own separate record.
+  await sleep(400);
+  await b.eval(`(() => { const r = document.querySelector('#assetDuplicateNotice input[name="asset_duplicate_mode"][value="separate"]'); if (r && !r.checked) r.click(); return true; })()`);
   if (asset.limit) { await b.fill('#creditLimit', String(asset.limit)); await b.fill('#cutoffDay', String(asset.cutoff)); }
   await b.fill('#assetAmount', String(asset.amount));
   if (asset.cost && (await visible('#costPrice'))) await b.fill('#costPrice', asset.cost);
