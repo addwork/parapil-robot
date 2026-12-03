@@ -12,10 +12,27 @@ Her turda:
 - günlük gider kaydı ekler (ödenmedi, fiş dosyası ekli), kaydı düzenler, Bekleyenler'den öder,
 - not oluşturur, düzenler, siler; kategori ekler, adını değiştirir, siler,
 - aylık bütçeyi günceller; hedef oluşturur ve siler; otomatik işlem (abonelik takibi) ekler ve siler,
-- raporlarda filtre değiştirir, takvimi gezer, arama yapar, haftada bir nakit varlık ekler,
+- raporlarda filtre değiştirir, takvimi gezer, arama yapar,
 - Piyasalar'da sembol ve zaman aralığı değiştirir, Göstergeler penceresini gezer, RSI ekleyip kaldırır.
 
-Kendi oluşturduklarını siler; yarım kalan turlardan kalan robot kayıtlarını bir sonraki turda temizler.
+Yukarıdaki deneme öğelerini siler; yarım kalan turlardan kalan robot kayıtlarını bir sonraki turda temizler.
+
+### Kalıcı hayat (`life.js`)
+
+Hesap gerçek bir üye gibi veri biriktirir. Her adım sitede ne olduğuna bakar ve bir turda en fazla bir şey ekler:
+
+- **Portföy:** vadesiz hesap, kredi kartı, altın, dolar, THYAO, ASELS, TTE fonu, vadeli mevduat, BTC (9 varlık; ilk bir iki
+  günde tamamlanır).
+- **Aylık otomatik işlemler:** Maaş (1'i), Kira (5'i), Dijital üyelik (12'si), Spor salonu (20'si). Sitenin cron'u
+  bunlardan her ay kayıt üretir.
+- **Günlük harcama:** günde 2–4 kayıt (market, kahve, akaryakıt…), kartla ya da vadesiz hesaptan; bazıları fişli,
+  bazıları ödenmemiş.
+- **Taksitli alışveriş:** ayda bir, kredi kartıyla 3/6/9 taksit.
+- **Vadesi gelenleri öde:** robotun vadesi bugüne kadar gelmiş bekleyen ödemelerinden en fazla 3'ünü öder.
+- **Kalıcı notlar ve hedefler:** 3 not, 2 hedef.
+
+Robotun öğeleri "Robot …" başlığından ya da "(robot)" / "· robot" ekinden tanınır. Eski verileri budama henüz yok;
+günlük harcamalar ayda yaklaşık 90 kayıt biriktirir.
 
 Dokunmadıkları: yapay zekâ ile fiş tarama (ücretli API; `ROBOT_FIS_TARA=1` ile açılır), hatırlatmalı notlar (mesaj
 gönderir), ayarlar, dışa aktarma/yazdırma, Parapil ödeme sayfaları.

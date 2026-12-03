@@ -1,5 +1,6 @@
 // Whole-site feature tour: the robot uses every feature like a person and cleans up what it creates
 // (notes, categories, goals, recurring transactions). The daily record stays — it is the robot's daily activity.
+// Data that should stay and grow like a real member's (portfolio, monthly items, spending) lives in life.js.
 // Deliberately avoided: AI receipt scanning (paid API; opt-in via ROBOT_FIS_TARA=1), note reminders (send
 // Telegram/WhatsApp), settings changes, exports/prints, Parapil billing.
 'use strict';
@@ -129,6 +130,8 @@ async function notesCycle(b, ctx) {
   await b.fill('#noteTitle', edited);
   await b.click('#noteForm button[type="submit"]');
   await settle(b, 3000);
+  // The site may confirm with a "Not güncellendi" dialog and refresh the list only after it is closed.
+  if (await exists(b, '.swal2-confirm')) { await closeSwal(b); await settle(b, 2000); }
   const editedCard = `.note-card[data-layout-title="${edited}"]`;
   if (!(await exists(b, editedCard))) throw new Error('Not düzenlendi ama yeni başlık görünmüyor');
   await b.click(editedCard + ' button[data-note-action="delete"]');
@@ -318,4 +321,6 @@ function featureSteps() {
   ];
 }
 
-module.exports = { featureSteps, addDailyRecord };
+const helpers = { isoDay, rand, has, exists, go, settle, swalConfirm, closeSwal, markText, sampleReceipt };
+
+module.exports = { featureSteps, addDailyRecord, helpers };

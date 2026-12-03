@@ -1,16 +1,11 @@
 // What the robot user does on each visit. Every step is a function (browser, ctx) → summary string.
-// Steps only view pages or change the robot's own test account (records, assets, its chart workspace).
-// They never touch payments, subscriptions, sharing, e-mail or notification settings.
+// Steps only view pages or change the robot's own test account (records, assets, recurring items, notes,
+// goals, its chart workspace). They never touch Parapil billing, sharing, e-mail or notification settings.
 'use strict';
 const { sleep } = require('./driver');
 const { liveWatch, closedMarketCheck } = require('./market-checks');
 const { featureSteps } = require('./site-features');
-
-// Dates in Turkey's time zone (the site's), so "today" matches what the site shows.
-const isoDay = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
-const today = () => isoDay(0);
-const pageHas = (b, text) => b.eval(`document.body.innerText.includes(${JSON.stringify(text)})`);
-const rand = (min, max) => Math.round(min + Math.random() * (max - min));
+const { lifeSteps } = require('./life');
 
 async function login(b, ctx) {
   await b.goto(ctx.base + 'auth.php');
@@ -31,25 +26,6 @@ async function viewPage(b, ctx, page, settle = 3500) {
   // Scroll like a reader so lazy widgets render.
   await b.eval(`(async () => { for (let i = 0; i < 4; i++) { window.scrollBy(0, Math.round(innerHeight * 0.7)); await new Promise(r => setTimeout(r, 400)); } window.scrollTo(0, 0); return true; })()`);
   return page + ' açıldı';
-}
-
-async function addCashAsset(b, ctx) {
-  await b.goto(ctx.base + 'assets.php');
-  await sleep(2500);
-  // Once a week: skip when a robot asset from the last 7 days is listed.
-  for (let i = 0; i < 7; i++) if (await pageHas(b, 'Robot nakit ' + isoDay(-i))) return 'bu hafta eklenmiş (' + isoDay(-i) + '), atlandı';
-  await b.click('button[onclick="openAssetModal()"]');
-  await b.waitFor('#assetForm #assetType');
-  await b.select('#assetType', 'cash');
-  await sleep(400);
-  const title = 'Robot nakit ' + today();
-  await b.fill('#assetTitle', title);
-  await b.fill('#assetAmount', String(rand(100, 2000)));
-  await b.click('#assetForm button[type="submit"]');
-  await sleep(4000);
-  const visible = await b.eval(`document.body.innerText.includes(${JSON.stringify(title)})`);
-  if (!visible) throw new Error('Varlık eklendi ama listede görünmüyor: ' + title);
-  return 'varlık eklendi: ' + title;
 }
 
 async function marketsRoutine(b, ctx) {
@@ -106,12 +82,13 @@ async function marketsRoutine(b, ctx) {
   return done.join(', ');
 }
 
-// Whole-site tour: every feature a person uses. Writes limit themselves (a record once a day, an asset once a week).
+// Whole-site tour: every feature a person uses. Writes limit themselves (life.js: capped, at most one item
+// per step per run; the old weekly "Robot nakit" asset was replaced by the persistent portfolio).
 function siteSteps() {
   return [
     { name: 'Dashboard', run: (b, c) => viewPage(b, c, 'dashboard.php') },
+    ...lifeSteps(),
     ...featureSteps(),
-    { name: 'Varlık ekle', run: addCashAsset },
     { name: 'Varlıklar', run: (b, c) => viewPage(b, c, 'assets.php') },
   ];
 }
