@@ -484,6 +484,49 @@ async function decide(b, ctx, st, kind, extra = {}) {
   return { head, orders: Array.isArray(ai.orders) ? ai.orders : [], provider, prices, watch, levels };
 }
 
+// Writes the robot watchlist and d-robot-* drawings into the markets workspace (restored after the swing rework dropped it).
+async function syncChart(b, ctx, plan) {
+  // Leave the markets page first: it autosaves its own copy of the workspace on the way out.
+  if (/markets\.php/.test(await b.url().catch(() => ''))) await go(b, ctx, 'dashboard.php');
+  const lastTime = s => { const c = memory.candles[s] || []; return c.length ? c[c.length - 1].time : Math.floor(Date.now() / 1000); };
+  const id = () => 'd-robot-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  const drawings = [];
+  for (const l of plan.levels || []) {
+    const t = lastTime(l.symbol);
+    for (const p of (l.support || []).slice(0, 3)) if (Number(p) > 0) drawings.push({ id: id(), symbolId: 'BIST:' + l.symbol, currency: 'TRY', type: 'hline', color: COLORS.support, price: Number(p), time: t });
+    for (const p of (l.resistance || []).slice(0, 3)) if (Number(p) > 0) drawings.push({ id: id(), symbolId: 'BIST:' + l.symbol, currency: 'TRY', type: 'hline', color: COLORS.resistance, price: Number(p), time: t });
+  }
+  for (const x of plan.boxes || []) {
+    if (!(x.stop < x.entry && x.target > x.entry)) continue;
+    const t = lastTime(x.symbol), end = t + 15 * 86400;
+    drawings.push({ id: id(), symbolId: 'BIST:' + x.symbol, currency: 'TRY', type: 'long-position', color: '#2962ff', points: [{ time: t, price: x.entry }, { time: end, price: x.target }, { time: end, price: x.stop }] });
+  }
+  const watch = [...new Set(plan.watch)].slice(0, WATCH.max).map(s => 'BIST:' + s);
+  return b.eval(`(async () => {
+    const plan = ${JSON.stringify({ watch, drawings, keepLevels: plan.levels === null, list: WATCH })};
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const j = await fetch('api_market_workspace.php', { credentials: 'same-origin' }).then(r => r.json());
+      const ws = j.workspace; if (!ws || !Array.isArray(ws.views)) return 'çalışma alanı yok';
+      const v = ws.views.find(x => x.id === ws.activeViewId) || ws.views[0]; const s = v.state;
+      const lists = Array.isArray(s.watchlists) ? s.watchlists : [];
+      let list = lists.find(l => l.id === plan.list.id);
+      if (!list) { list = { id: plan.list.id, name: plan.list.name, items: [], sections: [], sectionPositions: [] }; lists.push(list); }
+      list.items = plan.watch; s.watchlists = lists;
+      const robotKept = d => String(d.id || '').startsWith('d-robot-') && plan.keepLevels && d.type === 'hline';
+      s.drawings = [...(Array.isArray(s.drawings) ? s.drawings : []).filter(d => !String(d.id || '').startsWith('d-robot-') || robotKept(d)), ...plan.drawings.filter(d => !plan.keepLevels || d.type !== 'hline')];
+      const r = await fetch('api_market_workspace.php', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspace: ws, baseRevision: ws._revision }) });
+      if (r.ok) {
+        const back = await fetch('api_market_workspace.php', { credentials: 'same-origin' }).then(x => x.json());
+        const bv = back.workspace.views.find(x => x.id === back.workspace.activeViewId) || back.workspace.views[0];
+        const has = (bv.state.watchlists || []).some(l => l.id === plan.list.id);
+        return has ? 'ok' : 'liste kaydedilmedi (hesap türü tek listeye izin veriyor olabilir)';
+      }
+      if (r.status !== 409) return 'kaydedilemedi: HTTP ' + r.status;
+    }
+    return 'kaydedilemedi: çakışma';
+  })()`, 60000);
+}
+
 // Watchlist = what the AI watches + what is held; drawings = its levels + a long-position box per holding.
 async function refreshChart(b, ctx, st, prices, d) {
   const held = positionView(st, prices);
