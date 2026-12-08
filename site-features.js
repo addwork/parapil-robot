@@ -282,11 +282,14 @@ async function calendarTour(b, ctx) {
 async function searchTour(b, ctx) {
   await go(b, ctx, 'dashboard.php');
   const visible = await b.eval(`(() => { const el = document.getElementById('globalSearchInput'); return !!el && el.getBoundingClientRect().width > 0; })()`);
-  if (visible) { await b.fill('#globalSearchInput', 'Robot'); await b.key('Enter'); }
-  else { await b.goto(ctx.base + 'search.php?q=Robot'); }
+  // A specific term: results are ordered by due date, so a plain "Robot" search fills the first page with the
+  // robot's future installments (installment purchase, monthly items) and pushes today's record off it.
+  const term = 'Robot günlük kayıt';
+  if (visible) { await b.fill('#globalSearchInput', term); await b.key('Enter'); }
+  else { await b.goto(ctx.base + 'search.php?q=' + encodeURIComponent(term)); }
   await settle(b, 2000);
   if (!/search\.php/.test(await b.url())) throw new Error('Arama sonuç sayfasına gitmedi');
-  if (!(await has(b, 'Robot günlük kayıt'))) throw new Error('"Robot" araması robotun kayıtlarını bulamadı');
+  if (!(await has(b, 'Robot günlük kayıt'))) throw new Error('"' + term + '" araması robotun kayıtlarını bulamadı');
   return 'arama robot kayıtlarını buldu';
 }
 
