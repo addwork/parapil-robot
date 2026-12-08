@@ -10,10 +10,10 @@ const { traderStep, traderTick } = require('./trader');
 
 async function login(b, ctx) {
   await b.goto(ctx.base + 'auth.php');
-  if (!/auth.php/.test(await b.url())) return 'zaten oturum açık';
+  if (!/auth\.php/.test(await b.url())) return 'zaten oturum açık';
   let lastError = '';
   for (let attempt = 1; attempt <= 2; attempt++) {
-    if (attempt > 1) { await sleep(20000); await b.goto(ctx.base + 'auth.php'); if (!/auth.php/.test(await b.url())) return 'zaten oturum açık'; }
+    if (attempt > 1) { await sleep(20000); await b.goto(ctx.base + 'auth.php'); if (!/auth\.php/.test(await b.url())) return 'zaten oturum açık'; }
     await b.fill('#login-identifier', ctx.config.email);
     await b.fill('#login-password', ctx.config.password);
     await b.eval(`(() => { const r = document.querySelector('#login-form input[name="remember_me"], input[name="remember_me"]'); if (r) r.checked = true; return true; })()`);
@@ -22,7 +22,7 @@ async function login(b, ctx) {
     // Wait for either the redirect or the form's own error message, so a failure says why.
     const end = Date.now() + 30000;
     while (Date.now() < end) {
-      const state = await b.eval(`(() => { if (!/auth\.php/.test(location.pathname)) return 'ok'; const e = document.querySelector('#parapilLoginError, .alert-danger, .auth-error, [role="alert"]'); return e && e.textContent.trim() ? 'err:' + e.textContent.trim().slice(0, 160) : ''; })()`).catch(() => '');
+      const state = await b.eval(`(() => { if (!/auth\\.php/.test(location.pathname)) return 'ok'; const e = document.querySelector('#parapilLoginError, .alert-danger, .auth-error, [role="alert"]'); return e && e.textContent.trim() ? 'err:' + e.textContent.trim().slice(0, 160) : ''; })()`).catch(() => '');
       if (state === 'ok') return 'giriş yapıldı → ' + (await b.url()).replace(ctx.base, '') + (attempt > 1 ? ' (2. deneme)' : '');
       if (state.startsWith('err:')) { lastError = state.slice(4); break; }
       await sleep(300);
