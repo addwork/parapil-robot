@@ -71,7 +71,9 @@ async function liveWatch(b, ctx) {
     if (snap.nodes > nodesStart * 2 && snap.nodes - nodesStart > 5000) await report('nodes', 'Piyasalar sayfasındaki öğe sayısı ' + nodesStart + ' → ' + snap.nodes + ' arttı (güncellemelerde öğe birikiyor olabilir).');
     if (Date.now() - lastAction > 5 * 60000 && symbols.length) {
       lastAction = Date.now();
-      const id = symbols[Math.floor(Math.random() * symbols.length)];
+      // The active list is the trader's own once it has one: look at what it holds or wants to buy.
+      const pool = Object.keys(lastPrices).slice(0, 12).length ? Object.keys(lastPrices).slice(0, 12) : symbols;
+      const id = pool[Math.floor(Math.random() * pool.length)];
       await b.click('.market-watch-item[data-symbol-id="' + id + '"]').catch(() => {});
       if (Math.random() < 0.4) await clickRange(b, ['1D', '1W', '1M', '1D'][Math.floor(Math.random() * 4)]);
     }

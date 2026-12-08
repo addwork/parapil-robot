@@ -64,7 +64,8 @@ izlemesi atlanır.
 
 | Ne zaman | Mod | Tarayıcı |
 |---|---|---|
-| Hafta içi 10:05–10:35 | Kısa canlı kontrol (sanal trader akşam emirlerini gerçekleştirir, stop/hedef) | Firefox |
+| Hafta içi 10:05–13:55 | Canlı izleme, öğleden önce (sanal trader: akşam emirleri açılışta, ~45 dk'da bir yapay zekâ kararı, 5 dk'da bir stop/hedef) | Firefox |
+| Hafta içi 14:00–kapanış | Canlı izleme, öğleden sonra (aynı trader akışı + ~17:35 kapanış kararı) | Firefox |
 | Hafta içi 18:30 | Kapalı piyasa turu + trader akşam analizi | Firefox + Edge |
 | Hafta içi 20:30, 22:00, 00:30 | Kapalı piyasa turu | Edge / Firefox / Edge |
 | Her gün 05:30 | Kapalı piyasa turu (gece veri işlerinden sonra) | Firefox |
