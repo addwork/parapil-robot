@@ -162,6 +162,11 @@ async function installmentPurchase(b, ctx) {
   await pickOption(b, '#addCategory', ['elektronik', 'alışveriş', 'ev', 'giyim']);
   const amount = rand(6, 18) * 1000;
   await b.fill('#addRecordForm input[name="amount"]', String(amount));
+  // The count field appears only after "Taksitli işlem" is ticked (js/record-payment-form.js).
+  if (await exists(b, '#addRecordForm input[name="is_installment"]')
+    && !(await b.eval(`document.querySelector('#addRecordForm input[name="is_installment"]').checked`))) {
+    await b.click('#addRecordForm .record-installment-toggle');
+  }
   await b.fill('#addRecordForm input[name="installment_count"]', String([3, 6, 9][dayHash('inst') % 3]));
   await b.select('#addPaymentStatus', 'pending').catch(() => {});
   await pickOption(b, '#addRecordForm select[name="asset_id"]', ['robot kredi kartı']).catch(() => {});
