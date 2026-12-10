@@ -27,13 +27,14 @@ const CASH_TITLE = 'Robot yatırım hesabı';
 const START_CAPITAL = 250000;
 const JOURNAL_TITLE = 'Trader defteri (robot)';
 const STRATEGY_TITLE = 'Strateji defteri (robot)';
-const LIMITS = { positions: 8, positionShare: 0.25, ordersPerDecision: 4, buysPerDay: 3 };
-// Anti-churn rules (2026-12-10): positions bought today are only closed by their stop/target, never by the AI;
-// stops sit at least max(3%, 1.5×ATR) below the entry; reward ≥ 1.5×risk; no re-buy within 3 days of a sale.
-const MIN_STOP_PCT = 3, STOP_ATR = 1.5, MIN_RR = 1.5, REBUY_DAYS = 3;
+// Only account realism is fixed; how to trade is the AI's call (2026-12-10).
+const LIMITS = { positions: 10, positionShare: 1, ordersPerDecision: 4, buysPerDay: 20 };
+const COMMISSION = 0.002;          // per side, like a retail broker: buys cost +0,2%, sells pay −0,2%
+const MONTHLY_TARGET_PCT = 5;      // the month's goal on month-start equity
+const MONTH_TITLE = 'Aylık hedef (robot)';
 const SESSION_REVIEW_MIN = 45;
 // Strategy notes written before the profit-seeking session trader (2026-12-08) are rewritten once.
-const STRATEGY_VERSION = 'swing-v3';           // AI review interval during the session
+const STRATEGY_VERSION = 'hedef-v4';           // AI review interval during the session
 const toMin = t => Number(String(t).slice(0, 2)) * 60 + Number(String(t).slice(3, 5));
 
 const tl = n => Number(n).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -231,7 +232,7 @@ async function sellOnSite(b, ctx, position, lots, price, reason) {
 // ---- Market data through the site's own APIs (robot session); candles are cached for the whole run ----
 // Daily candles use preview=1: served from the site's cache without starting a background provider refresh
 // (100 refreshes at once used to fill the hosting's concurrent-process limit and slow the whole site).
-const memory = { candles: {}, universe: [], universeAt: 0 };
+const memory = { candles: {}, universe: [], universeAt: 0, month: null };
 
 async function fetchUniverse(b, ctx) {
   if (Date.now() - memory.universeAt < 60000 && memory.universe.length) return memory.universe;
@@ -266,34 +267,24 @@ async function askAI(b, messages, maxTokens = 3000) {
 }
 
 const SYSTEM = `Sen Parapil'in test robotunun sanal BIST 100 trader'ısın. Gerçek para yok, ama amacın gerçek bir
-trader gibi KÂR ETMEK: sanal sermayeyi büyütmek ve XU100'ün getirisini geçmek. Kararlarını teknik analizle verirsin
-(trend, SMA20/SMA50, RSI, MACD, hacim, gün içi hareket, destek/direnç). Swing trader'sın: pozisyonları tipik olarak
-2–10 gün taşırsın; gün içi dalgalanmaya göre al-sat yapmazsın. Seans içi değerlendirmeler girişleri zamanlamak,
-stop/hedef ayarlamak ve hedefe gelen kârı almak içindir. Seans boyunca yaklaşık ${SESSION_REVIEW_MIN} dakikada bir
+trader gibi PARA KAZANMAK. Her ayın başında elindeki sermaye için bir ay sonu hedefin var (ay başı özsermayenin
++%${MONTHLY_TARGET_PCT}'i); her kararda hedefe ne kadar kaldığını ve ayın bitmesine kaç işlem günü kaldığını görürsün.
+Hedefe NASIL ulaşacağın tamamen senin işin: gün içi, birkaç günlük swing, uzun taşıma, nakitte bekleme, az ya da
+çok işlem — piyasaya ve sonuçlarına göre sen seçersin. Teknik analiz verileri (trend, SMA20/SMA50, RSI, MACD, hacim,
+gün içi hareket, destek/direnç) ve kendi defterin elinde. Gerçek bir trader gibi düşün: hedefin gerisindeysen
+kumar oynayarak değil daha iyi kurulumlarla kapat; öndeysen kazancı koru. Seans boyunca yaklaşık ${SESSION_REVIEW_MIN} dakikada bir
 sana sorulur ve emirlerin hemen şimdiki fiyattan gerçekleşir; akşam analizindeki emirler ertesi açılışta
 gerçekleşir. Stop ve hedeflerini robot her 5 dakikada bir uygular. Kendi stratejini strateji defterine yazar,
 sonuçlara göre geliştirirsin. Almak istediğin ve elindeki hisseler Piyasalar'daki kendi izleme listende durur;
 seviyelerini grafiğe çizersin.
 
-Kâr için çalışma kuralların:
-- Nakit boşta beklemesin: kurallarına uyan kurulum varsa pozisyon al. XU100 yükseliş trendindeyken
-  özsermayenin çoğu hissede olabilir; düşüş trendinde daha seçici ol, nakit ağırlığını artır.
-- Her alımda risk/ödül en az 1:1,5 olsun; stop'u ATR ve en yakın destek seviyesine göre koy.
-- Zararı büyütme: stop'u aşağı çekme. Kazandıran pozisyonda stop'u maliyete ya da yukarı taşı (adjust),
-  hedefe yaklaşan ya da momentumu bozulan pozisyonda kâr al.
-- Gerekçesiz al-sat yapma; işlem maliyeti olduğunu varsay, çok küçük hareketler için işlem açma.
-- Bir pozisyonu aldıktan sonra görüşünü saatlik gürültüyle değiştirme: kurulum bozulmadıkça stop'una güven.
-- Zarar eden pozisyondan stop'tan önce yalnızca kurulum açıkça bozulduysa çık (ör. SMA50 altında kapanış).
-
-Değiştiremeyeceğin sınırlar (aşan emirler uygulanmaz):
+Gerçek piyasa koşulları (robot uygular):
+- Her alış ve satışta %${COMMISSION * 100} komisyon ödersin (alış maliyeti ve satış fiyatı buna göre yazılır);
+  sık al-sat bu yüzden para kaybettirir, sana kalan net sonuçtur.
 - Yalnızca verilen BIST 100 listesindeki hisseler; yalnızca nakit (kaldıraç ve açığa satış yok).
-- En fazla ${LIMITS.positions} açık pozisyon; bir pozisyon özsermayenin en fazla %${LIMITS.positionShare * 100}'i.
-- Bir kararda en fazla ${LIMITS.ordersPerDecision} emir; günde en fazla ${LIMITS.buysPerDay} alım.
-- Her alımda fiyatın altında bir stop ve üstünde bir hedef ver. Stop fiyatın en az %${MIN_STOP_PCT} ve ${STOP_ATR}×ATR altında
-  olur (daha yakınsa robot genişletir); hedef en az ${MIN_RR}×risk yukarıda olmalı.
-- Bugün alınan pozisyon bugün senin emrinle satılmaz; bugün yalnızca stop/hedef kapatır.
-- Satılan hisse ${REBUY_DAYS} gün içinde yeniden alınmaz.
-- Stop'u yukarı taşırken fiyatın en az %1,5 ve 1×ATR altında bırak; fiyata yapışık stop gürültüde patlar.
+- En fazla ${LIMITS.positions} açık pozisyon; bir kararda en fazla ${LIMITS.ordersPerDecision} emir.
+- Her alımda fiyatın altında bir stop ve üstünde bir hedef ver; robot bunları her 5 dakikada bir uygular.
+  Nereye koyacağın senin kararın.
 Yalnızca verilen sayıları kullan; veri uydurma. Yanıtın tek bir JSON nesnesi olsun; metinleri Türkçe yaz.`;
 
 function decisionPrompt(kind, d) {
@@ -302,7 +293,7 @@ function decisionPrompt(kind, d) {
     session: `Seans içi değerlendirme (yaklaşık ${SESSION_REVIEW_MIN} dakikada bir). Emirlerin şimdiki fiyattan hemen gerçekleşir. Elindekileri gözden geçir (kâr al, zarar kes, stop/hedef ayarla), sonra takip listendeki ve ADAYLAR'daki kurulumlara bak; uygun olanı al.`,
     trigger: `ANLIK TETİK — saatlik değerlendirmeyi beklemeden sana soruluyor: ${d.trigger}. Gerekirse hemen işlem yap; gerekmiyorsa hiçbir şey yapmamak da geçerli. Emirlerin şimdiki fiyattan gerçekleşir.`,
     night: `Akşam analizi (piyasa kapalı). Günün kapanış verileriyle karar ver; emirlerin ${d.forDay} seansının açılışında gerçekleşir. Elindekileri yarına taşıyacak mısın, satacak mısın; yeni alacakların neler?`,
-    close: 'Kapanışa az kaldı (kapanış seansı 18:00–18:10). Swing pozisyonlarını varsayılan olarak yarına taşı; yalnızca kurulumu bozulan ya da hedefine çok yaklaşan pozisyonu kapat. Güçlü kapanan bir kurulum varsa yarına taşımak için alabilirsin. Emirlerin şimdiki fiyattan hemen gerçekleşir.',
+    close: 'Kapanışa az kaldı (kapanış seansı 18:00–18:10). Hangi pozisyonları yarına taşıyacağına, hangilerini bugün kapatacağına karar ver; güçlü kapanan bir kurulum varsa yarına taşımak için alabilirsin. Emirlerin şimdiki fiyattan hemen gerçekleşir.',
   }[kind];
   return `${intro}
 Saat: ${d.now}
@@ -310,9 +301,11 @@ Saat: ${d.now}
 STRATEJİ DEFTERİN:
 ${d.strategy || '(henüz yok — ilk stratejini "strategy" alanına yaz)'}
 
+${d.goal}
+
 PORTFÖY: nakit ${tl(d.cash)} ₺ (%${r1(d.cash / (d.equity || 1) * 100)}) · özsermaye ${tl(d.equity)} ₺ (başlangıç ${tl(START_CAPITAL)} ₺, toplam ${r1((d.equity / START_CAPITAL - 1) * 100)}%) · bugünkü alım ${d.buysToday}/${LIMITS.buysPerDay}
 Açık pozisyonlar:
-${d.positions.length ? d.positions.map(p => `- ${p.symbol}: ${p.lots} lot · maliyet ${p.cost} · fiyat ${p.price} · K/Z ${p.pnlPct}% · stop ${p.stop ?? '-'} · hedef ${p.target ?? '-'} · ${p.boughtToday ? 'BUGÜN ' + p.boughtAt.slice(11) + "'de alındı (bugün yalnızca stop/hedef kapatır)" : p.days + ' gündür elde'}`).join('\n') : '(yok)'}
+${d.positions.length ? d.positions.map(p => `- ${p.symbol}: ${p.lots} lot · maliyet ${p.cost} (komisyon dahil) · fiyat ${p.price} · K/Z ${p.pnlPct}% · stop ${p.stop ?? '-'} · hedef ${p.target ?? '-'} · ${p.boughtAt ? p.boughtAt + "'de alındı" : p.days + ' gündür elde'}`).join('\n') : '(yok)'}
 
 TRADER DEFTERİNDEN SON KAYITLAR (yeniden eskiye):
 ${d.recent.length ? d.recent.join('\n') : '(yok)'}
@@ -346,7 +339,9 @@ levels: takip ettiğin ve elindeki hisseler için grafiğe çizilecek destek/dir
 }
 
 function reflectPrompt(d) {
-  return `Strateji değerlendirmesi. Kendi işlemlerine ve sonuçlarına bakıp stratejini güncelle. Stratejin sistem talimatındaki kâr kurallarına ve çalışma düzenine uysun: seans boyunca yaklaşık ${SESSION_REVIEW_MIN} dakikada bir karar verir, swing trader olarak pozisyonları tipik olarak 2–10 gün taşırsın; nakdi gereksiz yere boşta tutma. Kısa sürede açılıp zararla kapanan işlemlerin varsa nedenini (stop çok yakın mı, giriş kovalama mı) derslere yaz.
+  return `Strateji değerlendirmesi. Kendi işlemlerine ve sonuçlarına bakıp stratejini güncelle. Stratejin sistem talimatındaki kâr kurallarına ve çalışma düzenine uysun: seans boyunca yaklaşık ${SESSION_REVIEW_MIN} dakikada bir karar verir, amacın ay sonu hedefine ulaşmak; nasıl çalışacağına (işlem sıklığı, tutma süresi, risk, nakit oranı) sonuçlarına bakarak sen karar verirsin. Komisyonu ve hedefe kalan mesafeyi hesaba kat.
+
+${d.goal}
 
 ŞU ANKİ STRATEJİ DEFTERİN:
 ${d.strategy || '(yok — ilk stratejini yaz)'}
@@ -360,6 +355,42 @@ ${d.journal.join('\n') || '(boş)'}
 JSON şeması:
 {"lessons": ["bu dönemden çıkardığın 1-4 ders"],
  "strategy": "güncellenmiş stratejin: piyasa koşuluna göre davranış, giriş/çıkış kuralları, pozisyon büyüklüğü, risk — en fazla 1800 karakter"}`;
+}
+
+// ---- Monthly goal ----
+// "2026-12 · başlangıç 250.000,00 ₺ · hedef 262.500,00 ₺" and, when the month is over, "2026-11 · sonuç … ₺ (+x%) · hedef tuttu".
+function tradingDaysLeft() {
+  const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Istanbul' }));
+  let n = 0;
+  for (let d = new Date(now); d.getMonth() === now.getMonth(); d.setDate(d.getDate() + 1)) if (d.getDay() % 6) n++;
+  return n;
+}
+async function ensureMonth(b, ctx, st, prices) {
+  const month = isoDay().slice(0, 7);
+  if (memory.month && memory.month.month === month) return (st.month = memory.month);
+  const note = await readNote(b, ctx, MONTH_TITLE);
+  const line = note.lines.find(l => l.startsWith(month + ' · başlangıç'));
+  let start = line ? num(line, 'başlangıç') : null;
+  if (!start) {
+    start = r2(equityOf(st, prices));
+    const lines = [`${month} · başlangıç ${tl(start)} ₺ · hedef ${tl(start * (1 + MONTHLY_TARGET_PCT / 100))} ₺`];
+    const prev = note.lines.find(l => / · başlangıç /.test(l));
+    if (prev && !note.lines.some(l => l.startsWith(prev.slice(0, 7) + ' · sonuç'))) {
+      const ps = num(prev, 'başlangıç'), pt = num(prev, 'hedef'), pct = (start / ps - 1) * 100;
+      lines.push(`${prev.slice(0, 7)} · sonuç ${tl(start)} ₺ (${pct >= 0 ? '+' : ''}${tl(pct)}%) · hedef ${start >= pt ? 'tuttu' : 'tutmadı'}`);
+    }
+    await writeNote(b, ctx, MONTH_TITLE, [...lines, ...note.lines].slice(0, 48));
+    note.lines = [...lines, ...note.lines];
+  }
+  const target = r2(start * (1 + MONTHLY_TARGET_PCT / 100));
+  const history = note.lines.filter(l => / · sonuç /.test(l)).slice(0, 3);
+  return (st.month = memory.month = { month, start, target, history });
+}
+function goalText(st, equity) {
+  const m = st.month;
+  if (!m) return '';
+  const now = (equity / m.start - 1) * 100, left = m.target - equity;
+  return `AYLIK HEDEF (${m.month}): ay başı ${tl(m.start)} ₺ → hedef ${tl(m.target)} ₺ (+%${MONTHLY_TARGET_PCT}) · şu an ${tl(equity)} ₺ (${now >= 0 ? '+' : ''}${tl(now)}%) · ${left > 0 ? 'hedefe kalan ' + tl(left) + ' ₺ (%' + tl(left / equity * 100) + ')' : 'HEDEF AŞILDI, fazlası ' + tl(-left) + ' ₺'} · ayın bitmesine ${tradingDaysLeft()} işlem günü${m.history.length ? '\nÖnceki aylar: ' + m.history.join(' | ') : ''}`;
 }
 
 // ---- Trader logic ----
@@ -377,32 +408,30 @@ function positionView(st, prices) {
     const buy = st.entries.find(e => e.kind === 'trade' && e.side === 'AL' && e.symbol === p.symbol);
     const adj = st.entries.find(e => e.kind === 'adjust' && e.symbol === p.symbol && (!buy || e.day > buy.day || (e.day === buy.day && e.time >= buy.time)));
     const price = prices[p.symbol] || p.cost;
-    return { ...p, price: r2(price), pnlPct: r1((price / p.cost - 1) * 100), stop: adj?.stop ?? buy?.stop ?? null, target: adj?.target ?? buy?.target ?? null, days: buy ? daysBetween(buy.day, isoDay()) : 0, boughtToday: buy ? buy.day === isoDay() : false, boughtAt: buy ? buy.day + ' ' + buy.time : '' };
+    return { ...p, price: r2(price), pnlPct: r1((price / p.cost - 1) * 100), stop: adj?.stop ?? buy?.stop ?? null, target: adj?.target ?? buy?.target ?? null, days: buy ? daysBetween(buy.day, isoDay()) : 0, boughtAt: buy && buy.day === isoDay() ? 'bugün ' + buy.time : '' };
   });
 }
 
 const equityOf = (st, prices) => st.pf.cash.value + st.pf.positions.reduce((s, p) => s + p.lots * (prices[p.symbol] || p.cost), 0);
 
 // Apply orders within the hard limits. Returns journal lines (newest first), what was done and what was refused.
-async function execute(b, ctx, st, orders, prices, label, provider, atr = {}) {
+async function execute(b, ctx, st, orders, prices, label, provider) {
   const lines = [], done = [], skipped = [];
   const today = isoDay();
-  const byRule = provider === 'kural';
   let buysToday = st.entries.filter(e => e.kind === 'trade' && e.side === 'AL' && e.day === today).length;
   const universe = new Set(st.universe.map(u => u.symbol));
   for (const o of orders.slice(0, LIMITS.ordersPerDecision)) {
     const symbol = String(o.symbol || '').toUpperCase().replace(/^BIST:/, '');
-    const price = prices[symbol];
+    let price = prices[symbol];
     const side = String(o.side || '').toUpperCase();
     const reason = clean(o.reason, 160);
     const held = st.pf.positions.find(p => p.symbol === symbol);
     if (!universe.has(symbol) || !(price > 0)) { skipped.push(`${symbol || '?'}: listede değil ya da fiyatı yok`); continue; }
     if (side === 'SELL') {
       if (!held || !held.id) { skipped.push(`${symbol}: pozisyon yok`); continue; }
-      const boughtToday = st.entries.some(e => e.kind === 'trade' && e.side === 'AL' && e.symbol === symbol && e.day === today);
-      if (!byRule && boughtToday) { skipped.push(`${symbol}: bugün alındı, bugün yalnızca stop/hedef kapatır`); continue; }
       const pct = Math.max(1, Math.min(100, Number(o.sell_pct) || 100));
       const lots = pct >= 100 ? held.lots : Math.max(1, Math.floor(held.lots * pct / 100));
+      const gross = price; price = r2(gross * (1 - COMMISSION));
       await sellOnSite(b, ctx, held, lots, price, reason);
       const pnl = (price - held.cost) * lots, pnlPct = (price / held.cost - 1) * 100;
       lines.push(`${today} ${clock().hhmm} · SAT · ${symbol} · ${lots} lot · ${tl(price)} ₺ · ${label}${reason} · K/Z ${pnl >= 0 ? '+' : '-'}${tl(Math.abs(pnl))} ₺ (${pnlPct >= 0 ? '+' : ''}${tl(pnlPct)}%) · ${provider}`);
@@ -411,18 +440,13 @@ async function execute(b, ctx, st, orders, prices, label, provider, atr = {}) {
       done.push(`SAT ${symbol}`);
     } else if (side === 'BUY') {
       if (held) { skipped.push(`${symbol}: zaten portföyde`); continue; }
-      const lastSale = st.entries.find(e => e.kind === 'trade' && e.side === 'SAT' && e.symbol === symbol);
-      if (lastSale && daysBetween(lastSale.day, today) < REBUY_DAYS) { skipped.push(`${symbol}: ${lastSale.day} tarihinde satıldı, ${REBUY_DAYS} gün yeniden alınmaz`); continue; }
       if (st.pf.positions.length >= LIMITS.positions) { skipped.push(`${symbol}: pozisyon sınırı`); continue; }
       if (buysToday >= LIMITS.buysPerDay) { skipped.push(`${symbol}: günlük alım sınırı`); continue; }
-      let stop = Number(o.stop); const target = Number(o.target);
+      const stop = Number(o.stop), target = Number(o.target);
       if (!(stop > 0 && stop < price) || !(target > price)) { skipped.push(`${symbol}: stop/hedef geçersiz`); continue; }
-      // Stops inside normal noise get widened; the reward must still be ≥ MIN_RR × the (widened) risk.
-      const minDist = price * Math.max(MIN_STOP_PCT, STOP_ATR * (Number(atr[symbol]) || 0)) / 100;
-      if (price - stop < minDist) stop = r2(price - minDist);
-      if (target - price < MIN_RR * (price - stop)) { skipped.push(`${symbol}: risk/ödül ${MIN_RR}'in altında (stop ${tl(stop)}, hedef ${tl(target)})`); continue; }
       const pct = Math.max(1, Math.min(LIMITS.positionShare * 100, Number(o.budget_pct) || 10));
-      const lots = Math.floor(Math.min(equityOf(st, prices) * pct / 100, st.pf.cash.value * 0.98) / price);
+      price = r2(price * (1 + COMMISSION));
+      const lots = Math.floor(Math.min(equityOf(st, prices) * pct / 100, st.pf.cash.value * 0.99) / price);
       if (lots < 1) { skipped.push(`${symbol}: nakit yetersiz`); continue; }
       await buyOnSite(b, ctx, symbol, lots, price);
       lines.push(`${today} ${clock().hhmm} · AL · ${symbol} · ${lots} lot · ${tl(price)} ₺ · stop ${tl(stop)} · hedef ${tl(target)} · ${label}${reason} · ${provider}`);
@@ -512,11 +536,9 @@ async function decide(b, ctx, st, kind, extra = {}) {
   const candles = await fetchCandles(b, st.universe.map(u => u.symbol));
   const positions = positionView(st, prices);
   const today = isoDay();
-  const atr = {};
-  for (const u of st.universe) { try { const a = analyse(candles[u.symbol], u.price); if (a && a.atrPct > 0) atr[u.symbol] = a.atrPct; } catch (e) {} }
   const watchNow = await readWatch(b, ctx);
   const data = {
-    now: `${today} ${clock().hhmm}`, strategy: st.strategy, cash: st.pf.cash.value, equity: equityOf(st, prices),
+    now: `${today} ${clock().hhmm}`, strategy: st.strategy, cash: st.pf.cash.value, equity: equityOf(st, prices), goal: goalText(st, equityOf(st, prices)),
     buysToday: st.entries.filter(e => e.kind === 'trade' && e.side === 'AL' && e.day === today).length,
     positions, recent: st.journal.lines.slice(0, 25), index: await indexView(b), watch: watchNow,
     table: tableFor(st.universe, candles, new Set(st.pf.positions.map(p => p.symbol))),
@@ -534,8 +556,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
   }
   for (const a of (Array.isArray(ai.adjust) ? ai.adjust : []).slice(0, LIMITS.positions)) {
     const p = positions.find(x => x.symbol === String(a.symbol || '').toUpperCase());
-    const ceiling = (prices[p?.symbol] || 0) * (1 - Math.max(1.5, atr[p?.symbol] || 0) / 100);
-    if (p && Number(a.stop) > 0 && Number(a.stop) <= ceiling && !(p.stop && Number(a.stop) < p.stop)) head.unshift(`${stamp} · AYAR · ${p.symbol} · stop ${tl(Number(a.stop))}${Number(a.target) > (prices[p.symbol] || 0) ? ' · hedef ' + tl(Number(a.target)) : ''} · ${clean(a.reason, 120)}`);
+    if (p && Number(a.stop) > 0 && Number(a.stop) < (prices[p.symbol] || Infinity)) head.unshift(`${stamp} · AYAR · ${p.symbol} · stop ${tl(Number(a.stop))}${Number(a.target) > (prices[p.symbol] || 0) ? ' · hedef ' + tl(Number(a.target)) : ''} · ${clean(a.reason, 120)}`);
   }
   const universe = new Set(st.universe.map(u => u.symbol));
   const sym = x => String(x || '').toUpperCase().replace(/^BIST:/, '');
@@ -546,7 +567,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
     .map(l => ({ ...l, support: l.support.filter(p => p > 0 && p < prices[l.symbol] && p > prices[l.symbol] * 0.7), resistance: l.resistance.filter(p => p > prices[l.symbol] && p < prices[l.symbol] * 1.3) }))
     .slice(0, 14);
   if (watch.length) head.unshift(`${stamp} · İZLEME · ${watch.join(', ')}`);
-  return { head, orders: Array.isArray(ai.orders) ? ai.orders : [], provider, prices, watch, levels, atr };
+  return { head, orders: Array.isArray(ai.orders) ? ai.orders : [], provider, prices, watch, levels };
 }
 
 // Writes the robot watchlist and d-robot-* drawings into the markets workspace (restored after the swing rework dropped it).
@@ -620,7 +641,7 @@ async function reflect(b, ctx, st) {
   const avg = list => list.length ? tl(list.reduce((s, e) => s + e.pnl, 0) / list.length) : '0';
   const equity = equityOf(st, prices);
   const { data: ai, provider } = await askAI(b, [{ role: 'system', content: SYSTEM }, { role: 'user', content: reflectPrompt({
-    strategy: st.strategy, equity, totalPct: tl((equity / START_CAPITAL - 1) * 100), closed: closed.length, wins: wins.length, avgWin: avg(wins), avgLoss: avg(losses),
+    strategy: st.strategy, equity, goal: goalText(st, equity), totalPct: tl((equity / START_CAPITAL - 1) * 100), closed: closed.length, wins: wins.length, avgWin: avg(wins), avgLoss: avg(losses),
     positions: positionView(st, prices).map(p => `${p.symbol} ${p.pnlPct}%`).join(', '), journal: st.journal.lines.slice(0, 120),
   }) }]);
   if (!ai.strategy) throw new Error('Yapay zekâ strateji yazmadı');
@@ -642,6 +663,7 @@ function nextSessionDay(c = clock()) {
 async function tick(b, ctx) {
   const today = isoDay(), c = clock();
   const st = await loadState(b, ctx);
+  await ensureMonth(b, ctx, st, Object.fromEntries(st.universe.map(u => [u.symbol, u.price])));
   let ph = phase();
   if (ph === 'preopen') ph = 'closed';
   // Holidays / data outages: no trading on prices that are not live.
@@ -687,7 +709,7 @@ async function tick(b, ctx) {
     if (kind) {
       memory.reviewTriedAt = Date.now();
       const d = await decide(b, ctx, st, kind);
-      const r = await execute(b, ctx, st, d.orders, d.prices, kind === 'close' ? 'kapanış · ' : 'seans içi · ', d.provider, d.atr);
+      const r = await execute(b, ctx, st, d.orders, d.prices, kind === 'close' ? 'kapanış · ' : 'seans içi · ', d.provider);
       await save([...r.lines, ...d.head]);
       notes.push(...r.done);
       review = ` · ${kind === 'close' ? 'kapanış' : 'seans'} kararı (${d.provider})${r.skipped.length ? ', uygulanmayan ' + r.skipped.length : ''}`;
