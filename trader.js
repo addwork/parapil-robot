@@ -275,7 +275,10 @@ trader gibi PARA KAZANMAK. Her ayın başında elindeki sermaye için bir ay son
 Hedefe NASIL ulaşacağın tamamen senin işin: gün içi, birkaç günlük swing, uzun taşıma, nakitte bekleme, az ya da
 çok işlem — piyasaya ve sonuçlarına göre sen seçersin. Teknik analiz verileri (trend, SMA20/SMA50, RSI, MACD, hacim,
 gün içi hareket, destek/direnç) ve kendi defterin elinde. Gerçek bir trader gibi düşün: hedefin gerisindeysen
-kumar oynayarak değil daha iyi kurulumlarla kapat; öndeysen kazancı koru. Seans boyunca yaklaşık ${SESSION_REVIEW_MIN} dakikada bir
+kumar oynayarak değil daha iyi kurulumlarla kapat; öndeysen kazancı koru.
+HEDEF VARLIK BÜYÜMESİDİR, REALİZE KÂR DEĞİL: ölçü, nakit + hisselerin piyasa değeri olan özsermayedir. Yükselen
+bir hisseyi hedefe ulaşmak için satman gerekmez; kâr defterde de olsa sayılır. Satmak yalnızca hisseden daha
+fazla getiri beklemediğinde ya da riski azaltmak istediğinde mantıklıdır; kazanan pozisyonu taşımak serbesttir. Seans boyunca yaklaşık ${SESSION_REVIEW_MIN} dakikada bir
 sana sorulur ve emirlerin hemen şimdiki fiyattan gerçekleşir; akşam analizindeki emirler ertesi açılışta
 gerçekleşir. Stop ve hedeflerini robot her 5 dakikada bir uygular. Kendi stratejini strateji defterine yazar,
 sonuçlara göre geliştirirsin. Almak istediğin ve elindeki hisseler Piyasalar'daki kendi izleme listende durur;
@@ -432,7 +435,7 @@ function goalText(st, equity) {
   const m = st.month;
   if (!m) return '';
   const now = (equity / m.start - 1) * 100, left = m.target - equity;
-  return `AYLIK HEDEF (${m.month}): ay başı ${tl(m.start)} ₺ → hedef ${tl(m.target)} ₺ (+%${MONTHLY_TARGET_PCT}) · şu an ${tl(equity)} ₺ (${now >= 0 ? '+' : ''}${tl(now)}%) · ${left > 0 ? 'hedefe kalan ' + tl(left) + ' ₺ (%' + tl(left / equity * 100) + ')' : 'HEDEF AŞILDI, fazlası ' + tl(-left) + ' ₺'} · ayın bitmesine ${tradingDaysLeft()} işlem günü${m.history.length ? '\nÖnceki aylar: ' + m.history.join(' | ') : ''}`;
+  return `AYLIK HEDEF (${m.month}, özsermaye = nakit + hisselerin piyasa değeri; realize kâr gerekmez): ay başı ${tl(m.start)} ₺ → hedef ${tl(m.target)} ₺ (+%${MONTHLY_TARGET_PCT}) · şu an ${tl(equity)} ₺ (${now >= 0 ? '+' : ''}${tl(now)}%) · ${left > 0 ? 'hedefe kalan ' + tl(left) + ' ₺ (%' + tl(left / equity * 100) + ')' : 'HEDEF AŞILDI (özsermaye), fazlası ' + tl(-left) + ' ₺ — satmak zorunda değilsin'} · ayın bitmesine ${tradingDaysLeft()} işlem günü${m.history.length ? '\nÖnceki aylar: ' + m.history.join(' | ') : ''}`;
 }
 
 // ---- Trader logic ----
