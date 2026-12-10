@@ -24,13 +24,15 @@ const { sleep } = require('./driver');
 const { isoDay, exists, go, settle, closeSwal } = require('./site-features').helpers;
 
 const CASH_TITLE = 'Robot yatırım hesabı';
-const START_CAPITAL = 250000;
+const START_CAPITAL = 1000000;      // raised from 250.000 ₺ on 2026-12-10; the difference is deposited once
+const FIRST_CAPITAL = 250000;       // what accounts created before that started with
+const CAPITAL_TITLE = 'Sermaye (robot)';
 const JOURNAL_TITLE = 'Trader defteri (robot)';
 const STRATEGY_TITLE = 'Strateji defteri (robot)';
 // Only account realism is fixed; how to trade is the AI's call (2026-12-10).
 const LIMITS = { positions: 10, positionShare: 1, ordersPerDecision: 4, buysPerDay: 20 };
 const COMMISSION = 0.002;          // per side, like a retail broker: buys cost +0,2%, sells pay −0,2%
-const MONTHLY_TARGET_PCT = 5;      // the month's goal on month-start equity
+const MONTHLY_TARGET_PCT = 10;     // the month's goal on month-start equity
 const MONTH_TITLE = 'Aylık hedef (robot)';
 const SESSION_REVIEW_MIN = 45;
 // Strategy notes written before the profit-seeking session trader (2026-12-08) are rewritten once.
@@ -185,7 +187,8 @@ async function ensureCash(b, ctx) {
   await sleep(4500);
   const again = await readPortfolio(b, ctx);
   if (!again.cash) throw new Error('Yatırım hesabı oluşturulamadı');
-  return again;
+  await writeNote(b, ctx, CAPITAL_TITLE, [`${isoDay()} ${clock().hhmm} · hesap açıldı · toplam ${tl(START_CAPITAL)} ₺`]);
+  return readPortfolio(b, ctx);
 }
 
 const pickByText = (b, sel, text) => b.eval(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; const opt = [...el.options].find(o => o.textContent.includes(${JSON.stringify(text)})); if (!opt) return false; el.value = opt.value; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
@@ -232,7 +235,7 @@ async function sellOnSite(b, ctx, position, lots, price, reason) {
 // ---- Market data through the site's own APIs (robot session); candles are cached for the whole run ----
 // Daily candles use preview=1: served from the site's cache without starting a background provider refresh
 // (100 refreshes at once used to fill the hosting's concurrent-process limit and slow the whole site).
-const memory = { candles: {}, universe: [], universeAt: 0, month: null };
+const memory = { candles: {}, universe: [], universeAt: 0, month: null, capitalOk: false };
 
 async function fetchUniverse(b, ctx) {
   if (Date.now() - memory.universeAt < 60000 && memory.universe.length) return memory.universe;
@@ -355,6 +358,45 @@ ${d.journal.join('\n') || '(boş)'}
 JSON şeması:
 {"lessons": ["bu dönemden çıkardığın 1-4 ders"],
  "strategy": "güncellenmiş stratejin: piyasa koşuluna göre davranış, giriş/çıkış kuralları, pozisyon büyüklüğü, risk — en fazla 1800 karakter"}`;
+}
+
+// ---- Capital: when START_CAPITAL is raised, the difference is paid into the cash account once ----
+async function depositCash(b, ctx, cash, amount) {
+  await go(b, ctx, 'asset_detail.php?id=' + cash.id);
+  await b.click(`button[onclick="openTradeModal('buy')"]`);
+  await b.waitFor('#tradeModal #mainQuantityInput');
+  await b.fill('#mainQuantityInput', String(Math.round(amount)));
+  await b.eval(`(() => { const el = document.querySelector('#tradeModal input[name="description"]'); if (el) el.value = 'Robot trader: sermaye artırımı'; return true; })()`);
+  await b.click('#tradeSubmitBtn');
+  await settle(b, 3500);
+  await closeSwal(b);
+}
+async function ensureCapital(b, ctx, st) {
+  if (memory.capitalOk) return '';
+  const note = await readNote(b, ctx, CAPITAL_TITLE);
+  const funded = note.lines.reduce((m, l) => { const x = l.match(/· toplam ([\d.,]+) ₺/); return x ? Math.max(m, parseTl(x[1])) : m; }, 0) || FIRST_CAPITAL;
+  const add = r2(START_CAPITAL - funded);
+  if (add <= 0 || !st.pf.cash) { memory.capitalOk = true; return ''; }
+  const before = st.pf.cash.value;
+  await depositCash(b, ctx, st.pf.cash, add);
+  st.pf = await readPortfolio(b, ctx);
+  if (!(st.pf.cash && st.pf.cash.value >= before + add - 1)) throw new Error('Sermaye artırımı nakit hesabına yansımadı');
+  const stamp = `${isoDay()} ${clock().hhmm}`;
+  await writeNote(b, ctx, CAPITAL_TITLE, [`${stamp} · sermaye artırımı +${tl(add)} ₺ · toplam ${tl(START_CAPITAL)} ₺`, ...note.lines]);
+  // The deposit is not profit: shift this month's starting point by the same amount.
+  const month = isoDay().slice(0, 7), goal = await readNote(b, ctx, MONTH_TITLE);
+  const i = goal.lines.findIndex(l => l.startsWith(month + ' · başlangıç'));
+  if (i >= 0) {
+    const start = r2(num(goal.lines[i], 'başlangıç') + add);
+    goal.lines[i] = `${month} · başlangıç ${tl(start)} ₺ · hedef ${tl(start * (1 + MONTHLY_TARGET_PCT / 100))} ₺ · (${tl(add)} ₺ sermaye eklendi)`;
+    await writeNote(b, ctx, MONTH_TITLE, goal.lines);
+  }
+  memory.month = null;
+  st.journal.lines = [`${stamp} · SERMAYE · +${tl(add)} ₺ eklendi, sanal sermaye ${tl(START_CAPITAL)} ₺ · aylık hedef +%${MONTHLY_TARGET_PCT}`, ...st.journal.lines].slice(0, 400);
+  await writeNote(b, ctx, JOURNAL_TITLE, st.journal.lines);
+  st.entries = parseJournal(st.journal.lines);
+  memory.capitalOk = true;
+  return `sermaye +${tl(add)} ₺`;
 }
 
 // ---- Monthly goal ----
@@ -663,6 +705,7 @@ function nextSessionDay(c = clock()) {
 async function tick(b, ctx) {
   const today = isoDay(), c = clock();
   const st = await loadState(b, ctx);
+  if (st.journal.exists) await ensureCapital(b, ctx, st);
   await ensureMonth(b, ctx, st, Object.fromEntries(st.universe.map(u => [u.symbol, u.price])));
   let ph = phase();
   if (ph === 'preopen') ph = 'closed';
