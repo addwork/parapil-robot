@@ -8,8 +8,27 @@ const { featureSteps } = require('./site-features');
 const { lifeSteps } = require('./life');
 const { traderStep, traderTick } = require('./trader');
 
+// The first page open can fail on a short network hiccup (2026-12-15: Firefox "unknown error"): try again before giving up.
+async function openAuth(b, ctx) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await b.goto(ctx.base + 'auth.php'); }
+    catch (error) { if (attempt >= 3) throw new Error('Site açılamadı (3 deneme): ' + error.message); await sleep(20000); }
+  }
+}
+
+// The steps look for Turkish labels, so the robot account must use the site in Turkish (saved to the account by ?lang=tr).
 async function login(b, ctx) {
-  await b.goto(ctx.base + 'auth.php');
+  const note = await signIn(b, ctx);
+  if (await b.eval(`document.documentElement.lang !== 'tr'`)) {
+    await b.goto(ctx.base + 'dashboard.php?lang=tr');
+    if (await b.eval(`document.documentElement.lang !== 'tr'`)) throw new Error('Site dili Türkçeye çevrilemedi');
+    return note + ' · dil Türkçeye alındı';
+  }
+  return note;
+}
+
+async function signIn(b, ctx) {
+  await openAuth(b, ctx);
   if (!/auth\.php/.test(await b.url())) return 'zaten oturum açık';
   let lastError = '';
   for (let attempt = 1; attempt <= 2; attempt++) {

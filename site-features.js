@@ -190,7 +190,7 @@ async function monthlyBudget(b, ctx) {
 // Deactivate (if active) and delete one goal card by its title; returns true when it is gone.
 async function deleteGoal(b, title) {
   if (!(await markText(b, '.goal-card h3', title, 'goal-title'))) return true;
-  const active = await b.eval(`(() => { const card = document.querySelector('[data-robot-target="goal-title"]').closest('.goal-card'); const t = card.querySelector('input[aria-label="Hedefi etkinleştir"]'); if (!t) return false; (t.closest('label') || t.nextElementSibling || t).setAttribute('data-robot-target', 'goal-toggle'); return t.checked; })()`);
+  const active = await b.eval(`(() => { const card = document.querySelector('[data-robot-target="goal-title"]').closest('.goal-card'); const t = card.querySelector('input[aria-label="Hedefi etkinleştir"]'); if (!t) throw new Error('Hedef kartında açma/kapama düğmesi bulunamadı (etiket değişmiş olabilir)'); (t.closest('label') || t.nextElementSibling || t).setAttribute('data-robot-target', 'goal-toggle'); return t.checked; })()`);
   if (active) { await b.click('[data-robot-target="goal-toggle"]'); await settle(b, 2500); await closeSwal(b); }
   if (!(await markText(b, '.goal-card h3', title, 'goal-title'))) throw new Error('Hedef pasife alındıktan sonra bulunamadı');
   const del = await b.eval(`(() => { const btn = document.querySelector('[data-robot-target="goal-title"]').closest('.goal-card').querySelector('.goal-delete-button'); if (btn) btn.setAttribute('data-robot-target', 'goal-del'); return !!btn; })()`);
