@@ -15,8 +15,8 @@
 // What it buys or wants to buy lives in its own Markets watchlist ("Trader takip (robot)", made the active list)
 // with support/resistance lines and a long-position box per holding.
 //
-// Hard limits the AI cannot change: cash only (no leverage or short selling), ≤ 8 positions, ≤ 25% of equity
-// per position, ≤ 4 orders per decision, ≤ 6 buys a day, BIST 100 symbols with a price only.
+// Hard limits the AI cannot change: cash only (no leverage or short selling), LIMITS below, a stop and a target on
+// every buy, BIST 100 symbols with a live price and up-to-date daily candles only.
 //
 // Memory between runs lives on the site: notes "Trader defteri (robot)" (journal) and "Strateji defteri (robot)".
 'use strict';
@@ -34,9 +34,13 @@ const LIMITS = { positions: 10, positionShare: 1, ordersPerDecision: 4, buysPerD
 const COMMISSION = 0.002;          // per side, like a retail broker: buys cost +0,2%, sells pay −0,2%
 const MONTHLY_TARGET_PCT = 10;     // the month's goal on month-start equity
 const MONTH_TITLE = 'Aylık hedef (robot)';
-const SESSION_REVIEW_MIN = 45;
+const SESSION_REVIEW_MIN = 45;           // AI review interval during the session
 // Strategy notes written before the profit-seeking session trader (2026-12-08) are rewritten once.
-const STRATEGY_VERSION = 'hedef-v4';           // AI review interval during the session
+// hedef-v5 (2026-12-16): the goal is critical, be invested; replaces the AI's own "≥80% cash in a bear market" rule.
+const STRATEGY_VERSION = 'hedef-v5';
+const CASH_TOO_HIGH = 0.4;          // behind the goal with more cash than this and no buy → the AI is asked once more
+// ROBOT_TRADER_DENEME=1: full dry run – reads and asks the AI, but writes no note, trade or chart.
+const DRY = process.env.ROBOT_TRADER_DENEME === '1';
 const toMin = t => Number(String(t).slice(0, 2)) * 60 + Number(String(t).slice(3, 5));
 
 const tl = n => Number(n).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -78,7 +82,9 @@ const r2 = x => Number.isFinite(x) ? Math.round(x * 100) / 100 : null;
 function analyse(candles, price) {
   const c = (candles || []).filter(x => x && x.close > 0 && x.high > 0 && x.low > 0);
   if (c.length < 60) return null;
-  const vol = c.map(x => x.volume || 0);
+  // Today's candle has only part of the day's volume while the session is open: leave it out of the averages.
+  const dayOf = x => x && x.time ? new Date(x.time * 1000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' }) : '';
+  const vol = (phase() !== 'closed' && dayOf(c[c.length - 1]) === isoDay() ? c.slice(0, -1) : c).map(x => x.volume || 0);
   if (price > 0) {
     const lastDay = c[c.length - 1].time ? new Date(c[c.length - 1].time * 1000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' }) : '';
     if (lastDay && lastDay < isoDay()) c.push({ close: price, high: price, low: price, volume: 0 });
@@ -113,6 +119,7 @@ async function readNote(b, ctx, title) {
 }
 
 async function writeNote(b, ctx, title, lines) {
+  if (DRY) { console.log(`[deneme] not yazılmadı: ${title}\n  ` + lines.slice(0, 25).join('\n  ')); return; }
   const html = lines.map(l => '<div>' + (String(l).replace(/&/g, '&amp;').replace(/</g, '&lt;') || '<br>') + '</div>').join('');
   await go(b, ctx, 'notes.php');
   const sel = `.note-card[data-layout-title="${title}"]`;
@@ -194,6 +201,7 @@ async function ensureCash(b, ctx) {
 const pickByText = (b, sel, text) => b.eval(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; const opt = [...el.options].find(o => o.textContent.includes(${JSON.stringify(text)})); if (!opt) return false; el.value = opt.value; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
 
 async function buyOnSite(b, ctx, symbol, lots, price) {
+  if (DRY) return;
   await go(b, ctx, 'assets.php');
   await b.click('button[onclick="openAssetModal()"]');
   await b.waitFor('#assetForm #assetType');
@@ -219,6 +227,7 @@ async function buyOnSite(b, ctx, symbol, lots, price) {
 }
 
 async function sellOnSite(b, ctx, position, lots, price, reason) {
+  if (DRY) return;
   await go(b, ctx, 'asset_detail.php?id=' + position.id);
   await b.click(`button[onclick="openTradeModal('sell')"]`);
   await b.waitFor('#tradeModal #mainQuantityInput');
@@ -233,8 +242,8 @@ async function sellOnSite(b, ctx, position, lots, price, reason) {
 }
 
 // ---- Market data through the site's own APIs (robot session); candles are cached for the whole run ----
-// Daily candles use preview=1: served from the site's cache without starting a background provider refresh
-// (100 refreshes at once used to fill the hosting's concurrent-process limit and slow the whole site).
+// Daily candles come from the site's cache when it is fresh; never start many provider refreshes at once
+// (100 at once used to fill the hosting's concurrent-process limit and slow the whole site).
 const memory = { candles: {}, universe: [], universeAt: 0, month: null, capitalOk: false };
 
 async function fetchUniverse(b, ctx) {
@@ -245,19 +254,33 @@ async function fetchUniverse(b, ctx) {
   return memory.universe;
 }
 
+// A cached copy that is out of date is refreshed first (refresh=1, about 0.5 s each), strictly one at a time.
+// Until 2026-12-16 only preview=1 was used, which serves copies up to 7 days old without ever renewing them:
+// 86 of 100 symbols had no candle for the previous session.
 async function fetchCandles(b, symbols) {
   const need = symbols.filter(s => !memory.candles[s]);
-  if (need.length) {
+  for (let i = 0; i < need.length; i += 10) {
     const got = await b.eval(`(async () => {
-      const out = {}; const list = ${JSON.stringify(need)};
-      const one = async s => { try { const j = await fetch('api_market_history.php?symbol=' + encodeURIComponent(s) + '&exchange=BIST&range=1D&preview=1', { credentials: 'same-origin' }).then(r => r.json()); out[s] = j.success ? j.candles.slice(-260).map(c => ({ time: c.time, high: c.high, low: c.low, close: c.close, volume: c.volume })) : []; } catch (e) { out[s] = []; } };
-      for (let i = 0; i < list.length; i += 2) await Promise.all(list.slice(i, i + 2).map(one));
+      const out = {}; const base = s => 'api_market_history.php?symbol=' + encodeURIComponent(s) + '&exchange=BIST&range=1D';
+      const load = u => fetch(u, { credentials: 'same-origin' }).then(r => r.json()).catch(() => ({}));
+      for (const s of ${JSON.stringify(need.slice(i, i + 10))}) {
+        let j = await load(base(s) + '&preview=1');
+        if (!j.success || j.staleSource) { const f = await load(base(s) + '&refresh=1'); if (f.success && (f.candles || []).length) j = f; }
+        out[s] = j.success ? j.candles.slice(-260).map(c => ({ time: c.time, high: c.high, low: c.low, close: c.close, volume: c.volume })) : [];
+      }
       return out;
-    })()`, 300000);
+    })()`, 180000);
     Object.assign(memory.candles, got);
   }
   return memory.candles;
 }
+
+// Symbols whose daily candles miss the last completed session (the index tells which day that was).
+function staleSymbols(candles, symbols, lastSession) {
+  if (!lastSession) return [];
+  return symbols.filter(s => { const c = candles[s] || []; return !c.length || candleDay(c[c.length - 1]) < lastSession; });
+}
+const candleDay = x => new Date(x.time * 1000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
 
 // ---- AI ----
 async function askAI(b, messages, maxTokens = 3000) {
@@ -272,10 +295,20 @@ async function askAI(b, messages, maxTokens = 3000) {
 const SYSTEM = `Sen Parapil'in test robotunun sanal BIST 100 trader'ısın. Gerçek para yok, ama amacın gerçek bir
 trader gibi PARA KAZANMAK. Her ayın başında elindeki sermaye için bir ay sonu hedefin var (ay başı özsermayenin
 +%${MONTHLY_TARGET_PCT}'i); her kararda hedefe ne kadar kaldığını ve ayın bitmesine kaç işlem günü kaldığını görürsün.
-Hedefe NASIL ulaşacağın tamamen senin işin: gün içi, birkaç günlük swing, uzun taşıma, nakitte bekleme, az ya da
-çok işlem — piyasaya ve sonuçlarına göre sen seçersin. Teknik analiz verileri (trend, SMA20/SMA50, RSI, MACD, hacim,
-gün içi hareket, destek/direnç) ve kendi defterin elinde. Gerçek bir trader gibi düşün: hedefin gerisindeysen
-kumar oynayarak değil daha iyi kurulumlarla kapat; öndeysen kazancı koru.
+BU HEDEF KRİTİKTİR: başarın yalnızca ay sonunda hedefe ulaşıp ulaşmadığınla ölçülür. Hedefin gerisindeyken beklemek
+güvenli seçenek değil, hedefi kaçırmaktır; nakdin hedefe katkısı sıfırdır. Agresif ama akıllı oyna:
+- Hedefin gerisindeyken olağan durumun YATIRIMDA olmaktır: özsermayenin %70–100'ü, genelde 3–5 güçlü pozisyonda,
+  pozisyon başına %20–35. Nakit %40'ın üstündeyse ve uygun aday varsa al.
+- Hesabı yap: getiri = yatırılan oran × hisselerin getirisi. Sermayenin %20'siyle %10 aylık hedef tutmaz.
+- Endeksin SMA50 altında olması tek başına nakitte bekleme nedeni DEĞİLDİR; o ortamda endeksten güçlü duran
+  (d5 ve d20 getirisi endeksten iyi, SMA20/SMA50 üstünde, hacmi artan) hisseleri seç.
+- Hareket alanı olan hisseleri (yeterli ATR) ve hedefi stop mesafesinin en az 2 katı olan kurulumları öne al.
+- Kazananı erken satma: hedefi gelmeden yalnızca hissenin KENDİ kurulumu bozulursa ya da açıkça daha iyi bir fırsata
+  geçeceksen sat. "Endeks zayıf" ya da "riski azaltmak" tek başına satış nedeni değildir. Kazanan güçlüyse hedefi yükselt.
+- Zararı kısa kes: her pozisyonda stop olsun; stop çalışırsa kayıp özsermayenin yaklaşık %2'sini geçmeyecek büyüklükte al.
+  Kayıptan sonra büyüklüğü katlama, hissenin verisi yoksa alma.
+Yöntem (gün içi, birkaç günlük swing, daha uzun taşıma) senin seçimin. Teknik analiz verileri (trend, SMA20/SMA50, RSI,
+MACD, hacim, gün içi hareket, destek/direnç) ve kendi defterin elinde.
 HEDEF VARLIK BÜYÜMESİDİR, REALİZE KÂR DEĞİL: ölçü, nakit + hisselerin piyasa değeri olan özsermayedir. Yükselen
 bir hisseyi hedefe ulaşmak için satman gerekmez; kâr defterde de olsa sayılır. Satmak yalnızca hisseden daha
 fazla getiri beklemediğinde ya da riski azaltmak istediğinde mantıklıdır; kazanan pozisyonu taşımak serbesttir.
@@ -294,6 +327,7 @@ Gerçek piyasa koşulları (robot uygular):
 - En fazla ${LIMITS.positions} açık pozisyon; bir kararda en fazla ${LIMITS.ordersPerDecision} emir.
 - Her alımda fiyatın altında bir stop ve üstünde bir hedef ver; robot bunları her 5 dakikada bir uygular.
   Nereye koyacağın senin kararın.
+Piyasa yorumunu her seferinde güncel sayılarla yeniden yap; önceki kararlarındaki cümleyi kopyalama.
 Yalnızca verilen sayıları kullan; veri uydurma. Yanıtın tek bir JSON nesnesi olsun; metinleri Türkçe yaz.`;
 
 function decisionPrompt(kind, d) {
@@ -319,7 +353,8 @@ ${d.positions.length ? d.positions.map(p => `- ${p.symbol}: ${p.lots} lot · mal
 TRADER DEFTERİNDEN SON KAYITLAR (yeniden eskiye):
 ${d.recent.length ? d.recent.join('\n') : '(yok)'}
 
-PİYASA (XU100): ${JSON.stringify(d.index)}
+${d.sales ? `SATTIKLARIN SONRADAN NE YAPTI (erken satıyorsan bundan öğren):\n${d.sales}\n\n` : ''}PİYASA (XU100): ${JSON.stringify(d.index)}
+VERİ DURUMU: ${d.dataNote}
 
 ADAYLAR (teknik ön tarama: trend, momentum ve hacmi en güçlü, elde olmayan BIST 100 hisseleri; puan yüksekten düşüğe — karar senin):
 ${d.candidates || '(yok)'}
@@ -336,28 +371,31 @@ ${d.table}
 
 JSON şeması:
 {"market_view": "piyasa hakkında 1-2 cümle",
- "orders": [{"symbol": "THYAO", "side": "BUY", "budget_pct": 12, "stop": 298.1, "target": 360, "reason": "kısa gerekçe"},
+ "orders": [{"symbol": "THYAO", "side": "BUY", "budget_pct": 30, "stop": 298.1, "target": 360, "reason": "kısa gerekçe"},
             {"symbol": "ASELS", "side": "SELL", "sell_pct": 100, "reason": "kısa gerekçe"}],
  "adjust": [{"symbol": "EREGL", "stop": 30.5, "target": 40, "reason": "stop yukarı çekildi"}],
  "watchlist": ["ALARK", "TAVHL"],
  "levels": [{"symbol": "ALARK", "support": [98.5, 95], "resistance": [104, 110]}],
  "strategy": "yalnızca strateji defterin yoksa: ilk stratejin (kurallar, risk, ne zaman alır/satarsın), en fazla 1500 karakter"}
-budget_pct özsermayenin yüzdesidir; SELL için sell_pct pozisyonun yüzdesidir (100 = tamamı). orders ve adjust boş olabilir.
+budget_pct özsermayenin yüzdesidir; SELL için sell_pct pozisyonun yüzdesidir (100 = tamamı). adjust boş olabilir. orders yalnızca hedefe göre yeterince yatırımdaysan ya da hiçbir aday uygun değilse boş kalır; boşsa
+market_view içinde hangi 2-3 hisseye baktığını ve neden almadığını yaz.
 watchlist: almayı düşündüğün ve yakından izlemek istediğin hisselerin TAM listesi (en fazla 12; eldekiler otomatik eklenir).
 levels: takip ettiğin ve elindeki hisseler için grafiğe çizilecek destek/direnç seviyeleri (hisse başına en fazla 3+3, fiyat verisiyle tutarlı).`;
 }
 
 function reflectPrompt(d) {
-  return `Strateji değerlendirmesi. Kendi işlemlerine ve sonuçlarına bakıp stratejini güncelle. Stratejin sistem talimatındaki kâr kurallarına ve çalışma düzenine uysun: seans boyunca yaklaşık ${SESSION_REVIEW_MIN} dakikada bir karar verir, amacın ay sonu hedefine ulaşmak; nasıl çalışacağına (işlem sıklığı, tutma süresi, risk, nakit oranı) sonuçlarına bakarak sen karar verirsin. Komisyonu ve hedefe kalan mesafeyi hesaba kat.
+  return `Strateji değerlendirmesi. Kendi işlemlerine ve sonuçlarına bakıp stratejini güncelle. Stratejin sistem talimatındaki kâr kurallarına ve çalışma düzenine uysun: seans boyunca yaklaşık ${SESSION_REVIEW_MIN} dakikada bir karar verir, amacın ay sonu hedefine ulaşmak; yöntemine (işlem sıklığı, tutma süresi, hisse seçimi) sonuçlarına bakarak sen karar verirsin. Komisyonu ve hedefe kalan mesafeyi hesaba kat.
+
+ZORUNLU ÇERÇEVE (sistem talimatıyla aynı): hedef kritiktir; hedefin gerisindeyken özsermayenin %70–100'ü yatırımda olur. Stratejine "endeks SMA50 altındaysa nakitte kal" gibi toptan bir nakit kuralı, günlük çok düşük alım sınırı ya da sabit TL tutarı (ör. 25.000 TL) YAZMA; tutarları hep özsermayenin yüzdesi olarak ver. Zayıf piyasada nakde geçmek yerine endeksten güçlü hisseleri nasıl seçeceğini yaz. Kalan işlem gününde hedefe nasıl ulaşacağını sayıyla anlat (yatırılan oran × beklenen getiri).
 
 ${d.goal}
 
-ŞU ANKİ STRATEJİ DEFTERİN:
+${d.outdated ? 'ESKİ STRATEJİ DEFTERİN (YÜRÜRLÜKTEN KALKTI, yukarıdaki çerçeveye aykırı kurallarını taşıma):' : 'ŞU ANKİ STRATEJİ DEFTERİN:'}
 ${d.strategy || '(yok — ilk stratejini yaz)'}
 
 PERFORMANS: özsermaye ${tl(d.equity)} ₺ (başlangıç ${tl(START_CAPITAL)} ₺, ${d.totalPct}%) · kapanan işlem ${d.closed} · kazanan ${d.wins} · ortalama kazanç ${d.avgWin} ₺ · ortalama kayıp ${d.avgLoss} ₺
 Açık pozisyonlar: ${d.positions || '(yok)'}
-
+${d.sales ? `Sattıkların sonradan ne yaptı:\n${d.sales}\n` : ''}
 TRADER DEFTERİ (yeniden eskiye):
 ${d.journal.join('\n') || '(boş)'}
 
@@ -368,6 +406,7 @@ JSON şeması:
 
 // ---- Capital: when START_CAPITAL is raised, the difference is paid into the cash account once ----
 async function depositCash(b, ctx, cash, amount) {
+  if (DRY) return;
   await go(b, ctx, 'asset_detail.php?id=' + cash.id);
   await b.click(`button[onclick="openTradeModal('buy')"]`);
   await b.waitFor('#tradeModal #mainQuantityInput');
@@ -508,9 +547,10 @@ async function execute(b, ctx, st, orders, prices, label, provider) {
   return { lines: lines.reverse(), done, skipped };
 }
 
-function tableFor(universe, candles, held) {
+function tableFor(universe, candles, held, stale) {
   const rows = [];
   for (const u of universe) {
+    if (stale.has(u.symbol) && !held.has(u.symbol)) continue;
     const a = analyse(candles[u.symbol], u.price);
     if (!a) continue;
     rows.push([u.symbol, a.price, a.ch1, a.ch5, a.ch20, a.ch60, a.vsSma20, a.vsSma50, a.sma50Rising ? 1 : 0, a.rsi, a.macdHist, a.macdRising ? 1 : 0, a.atrPct, a.range52, a.vol5vs20, held.has(u.symbol) ? 'ELDE' : ''].join(','));
@@ -519,10 +559,10 @@ function tableFor(universe, candles, held) {
 }
 
 // Deterministic pre-screen so the AI starts from the strongest technical setups (it may still pick anything).
-function candidates(universe, candles, held, n = 15) {
+function candidates(universe, candles, held, stale, n = 15) {
   const out = [];
   for (const u of universe) {
-    if (held.has(u.symbol)) continue;
+    if (held.has(u.symbol) || stale.has(u.symbol)) continue;
     const a = analyse(candles[u.symbol], u.price);
     if (!a) continue;
     let score = 0; const why = [];
@@ -539,9 +579,20 @@ function candidates(universe, candles, held, n = 15) {
 }
 
 async function indexView(b) {
-  const got = await b.eval(`fetch('api_market_history.php?symbol=XU100&exchange=BIST&range=1D&preview=1', { credentials: 'same-origin' }).then(r => r.json()).then(j => j.success ? j.candles.slice(-260).map(c => ({ time: c.time, high: c.high, low: c.low, close: c.close, volume: c.volume })) : []).catch(() => [])`, 60000);
-  const a = analyse(got, 0);
-  return a ? { fiyat: a.price, d1: a.ch1, d5: a.ch5, d20: a.ch20, d60: a.ch60, m50: a.vsSma50, sma50_yukseliyor: a.sma50Rising, rsi: a.rsi } : 'veri yok';
+  const load = q => b.eval(`fetch('api_market_history.php?symbol=XU100&exchange=BIST&range=1D${q}', { credentials: 'same-origin' }).then(r => r.json()).then(j => j.success ? { stale: !!j.staleSource, candles: j.candles.slice(-260).map(c => ({ time: c.time, high: c.high, low: c.low, close: c.close, volume: c.volume })) } : null).catch(() => null)`, 60000);
+  let got = await load('&preview=1');
+  if (!got || got.stale) { const fresh = await load('&refresh=1'); if (fresh && fresh.candles.length) got = fresh; }
+  const c = got ? got.candles : [], a = analyse(c, 0);
+  // Last completed session: today only once the market has closed.
+  const days = c.map(candleDay).filter(d => d < isoDay() || (d === isoDay() && phase() === 'closed'));
+  const lastSession = days[days.length - 1] || '';
+  return { lastSession, view: a ? { tarih: candleDay(c[c.length - 1]), fiyat: a.price, d1: a.ch1, d5: a.ch5, d20: a.ch20, d60: a.ch60, m50: a.vsSma50, sma50_yukseliyor: a.sma50Rising, rsi: a.rsi } : 'veri yok' };
+}
+
+// What sold shares did afterwards: shows the AI whether it sells too early.
+function afterSales(st, prices) {
+  return st.entries.filter(e => e.kind === 'trade' && e.side === 'SAT' && prices[e.symbol] > 0 && daysBetween(e.day, isoDay()) <= 20).slice(0, 8)
+    .map(e => { const d = (prices[e.symbol] / e.price - 1) * 100; return `- ${e.symbol}: ${e.day} ${tl(e.price)} ₺'den satıldı, şimdi ${tl(prices[e.symbol])} ₺ (satıştan beri ${d >= 0 ? '+' : ''}${tl(d)}%)`; }).join('\n');
 }
 
 // ---- Markets page: the trader's own watchlist and chart drawings (saved in the market workspace) ----
@@ -585,16 +636,31 @@ async function decide(b, ctx, st, kind, extra = {}) {
   const positions = positionView(st, prices);
   const today = isoDay();
   const watchNow = await readWatch(b, ctx);
+  const index = await indexView(b);
+  const old = staleSymbols(candles, st.universe.map(u => u.symbol), index.lastSession), stale = new Set(old);
+  const dataNote = !index.lastSession ? 'endeks verisi alınamadı' : `günlük mumlar ${index.lastSession} seansını içeriyor (${st.universe.length - old.length}/${st.universe.length} hisse güncel)${old.length ? '; verisi eski olanlar listeden çıkarıldı, ALMA: ' + old.slice(0, 30).join(', ') : ''}`;
+  const held = new Set(st.pf.positions.map(p => p.symbol));
+  // Trades, orders and adjustments in full, but only the last two market comments (the AI used to copy its own).
+  let comments = 0;
+  const recent = st.journal.lines.filter(l => !/ · İZLEME · /.test(l) && (!/ · KARAR · /.test(l) || ++comments <= 2)).slice(0, 25);
   const data = {
     now: `${today} ${clock().hhmm}`, strategy: st.strategy, cash: st.pf.cash.value, equity: equityOf(st, prices), goal: goalText(st, equityOf(st, prices)),
     buysToday: st.entries.filter(e => e.kind === 'trade' && e.side === 'AL' && e.day === today).length,
-    positions, recent: st.journal.lines.slice(0, 25), index: await indexView(b), watch: watchNow,
-    table: tableFor(st.universe, candles, new Set(st.pf.positions.map(p => p.symbol))),
-    candidates: candidates(st.universe, candles, new Set(st.pf.positions.map(p => p.symbol))),
+    positions, recent, index: index.view, dataNote, sales: afterSales(st, prices), watch: watchNow,
+    table: tableFor(st.universe, candles, held, stale),
+    candidates: candidates(st.universe, candles, held, stale),
     intraday: kind === 'preopen' ? '' : await intradayTable(b, [...new Set([...positions.map(p => p.symbol), ...watchNow])]),
     trigger: extra.trigger || '', forDay: extra.forDay || '',
   };
-  const { data: ai, provider } = await askAI(b, [{ role: 'system', content: SYSTEM }, { role: 'user', content: decisionPrompt(kind, data) }]);
+  const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: decisionPrompt(kind, data) }];
+  let { data: ai, provider } = await askAI(b, messages);
+  const buys = x => (Array.isArray(x.orders) ? x.orders : []).filter(o => String(o.side || '').toUpperCase() === 'BUY');
+  // Behind the goal, mostly cash, good setups on the list and still no buy: ask once more.
+  const behind = st.month && data.equity < st.month.target, cashShare = data.cash / (data.equity || 1);
+  if (behind && cashShare > CASH_TOO_HIGH && !buys(ai).length && data.candidates) {
+    const second = await askAI(b, [...messages, { role: 'assistant', content: JSON.stringify(ai) }, { role: 'user', content: `Alım emri vermedin; özsermayenin %${r1(cashShare * 100)}'i nakitte ve aylık hedefin gerisindesin. Nakit bu açığı kapatmaz. ADAYLAR listesine yeniden bak: hissenin kendi kurulumuna göre en güçlü 1-4 tanesini seçip aynı JSON şemasıyla tam yanıtını yeniden ver. Gerçekten hiçbiri uygun değilse orders boş kalsın ve market_view içinde en iyi 3 adayı tek tek hangi sayı yüzünden elediğini yaz.` }]).catch(() => null);
+    if (second) { ai = second.data; provider = second.provider; }
+  }
   const stamp = `${today} ${clock().hhmm}`;
   const label = { preopen: 'açılış seansı', session: 'seans içi', trigger: 'tetik: ' + clean(extra.trigger, 120), close: 'kapanış', night: 'akşam analizi · için ' + extra.forDay }[kind];
   const head = [`${stamp} · KARAR · ${provider} · ${label} · ${clean(ai.market_view, 240)}`];
@@ -615,11 +681,14 @@ async function decide(b, ctx, st, kind, extra = {}) {
     .map(l => ({ ...l, support: l.support.filter(p => p > 0 && p < prices[l.symbol] && p > prices[l.symbol] * 0.7), resistance: l.resistance.filter(p => p > prices[l.symbol] && p < prices[l.symbol] * 1.3) }))
     .slice(0, 14);
   if (watch.length) head.unshift(`${stamp} · İZLEME · ${watch.join(', ')}`);
-  return { head, orders: Array.isArray(ai.orders) ? ai.orders : [], provider, prices, watch, levels };
+  // Never buy on out-of-date candles, whatever the AI says.
+  const orders = (Array.isArray(ai.orders) ? ai.orders : []).filter(o => !(String(o.side || '').toUpperCase() === 'BUY' && stale.has(sym(o.symbol))));
+  return { head, orders, provider, prices, watch, levels, dataNote: `veri ${st.universe.length - old.length}/${st.universe.length} güncel` };
 }
 
 // Writes the robot watchlist and d-robot-* drawings into the markets workspace (restored after the swing rework dropped it).
 async function syncChart(b, ctx, plan) {
+  if (DRY) return 'ok';
   // Leave the markets page first: it autosaves its own copy of the workspace on the way out.
   if (/markets\.php/.test(await b.url().catch(() => ''))) await go(b, ctx, 'dashboard.php');
   const lastTime = s => { const c = memory.candles[s] || []; return c.length ? c[c.length - 1].time : Math.floor(Date.now() / 1000); };
@@ -682,6 +751,8 @@ async function enforceStops(b, ctx, st, prices) {
   return orders.length ? execute(b, ctx, st, orders, prices, '', 'kural') : null;
 }
 
+const isOutdated = st => !!st.strategy && !String(st.strategyLines[0] || '').includes(STRATEGY_VERSION);
+
 async function reflect(b, ctx, st) {
   const prices = Object.fromEntries(st.universe.map(u => [u.symbol, u.price]));
   const closed = st.entries.filter(e => e.kind === 'trade' && e.side === 'SAT' && e.pnl !== null);
@@ -689,13 +760,16 @@ async function reflect(b, ctx, st) {
   const avg = list => list.length ? tl(list.reduce((s, e) => s + e.pnl, 0) / list.length) : '0';
   const equity = equityOf(st, prices);
   const { data: ai, provider } = await askAI(b, [{ role: 'system', content: SYSTEM }, { role: 'user', content: reflectPrompt({
-    strategy: st.strategy, equity, goal: goalText(st, equity), totalPct: tl((equity / START_CAPITAL - 1) * 100), closed: closed.length, wins: wins.length, avgWin: avg(wins), avgLoss: avg(losses),
+    strategy: st.strategy, outdated: isOutdated(st), sales: afterSales(st, prices), equity, goal: goalText(st, equity), totalPct: tl((equity / START_CAPITAL - 1) * 100), closed: closed.length, wins: wins.length, avgWin: avg(wins), avgLoss: avg(losses),
     positions: positionView(st, prices).map(p => `${p.symbol} ${p.pnlPct}%`).join(', '), journal: st.journal.lines.slice(0, 120),
   }) }]);
   if (!ai.strategy) throw new Error('Yapay zekâ strateji yazmadı');
   const stamp = `${isoDay()} ${clock().hhmm}`;
-  await writeNote(b, ctx, STRATEGY_TITLE, [`${stamp} · ${provider} · ${st.strategy ? 'güncelleme' : 'ilk strateji'} · ${STRATEGY_VERSION}`, ...(Array.isArray(ai.lessons) ? ai.lessons.map(l => '• ' + clean(l, 300)) : []), '', ...String(ai.strategy).split('\n')]);
-  return `strateji ${st.strategy ? 'güncellendi' : 'yazıldı'} (${provider})`;
+  const updated = !!st.strategy;
+  const lines = [`${stamp} · ${provider} · ${updated ? 'güncelleme' : 'ilk strateji'} · ${STRATEGY_VERSION}`, ...(Array.isArray(ai.lessons) ? ai.lessons.map(l => '• ' + clean(l, 300)) : []), '', ...String(ai.strategy).split('\n')];
+  await writeNote(b, ctx, STRATEGY_TITLE, lines);
+  st.strategyLines = lines; st.strategy = lines.filter(Boolean).join('\n');
+  return `strateji ${updated ? 'güncellendi' : 'yazıldı'} (${provider})`;
 }
 
 // Next session day: today before the open on a weekday, otherwise the next weekday.
@@ -755,13 +829,16 @@ async function tick(b, ctx) {
     let chart = 'ok', review = '';
     // A failed AI call (quota, outage) is retried after 15 minutes, not on every 5-minute tick.
     if (kind && Date.now() - (memory.reviewTriedAt || 0) < 15 * 60000) kind = null;
+    if (DRY) kind = kind || 'session';
     if (kind) {
       memory.reviewTriedAt = Date.now();
+      // A strategy from before the current rules is rewritten first, not after the close.
+      if (isOutdated(st)) notes.push(await reflect(b, ctx, st));
       const d = await decide(b, ctx, st, kind);
       const r = await execute(b, ctx, st, d.orders, d.prices, kind === 'close' ? 'kapanış · ' : 'seans içi · ', d.provider);
       await save([...r.lines, ...d.head]);
       notes.push(...r.done);
-      review = ` · ${kind === 'close' ? 'kapanış' : 'seans'} kararı (${d.provider})${r.skipped.length ? ', uygulanmayan ' + r.skipped.length : ''}`;
+      review = ` · ${kind === 'close' ? 'kapanış' : 'seans'} kararı (${d.provider})${r.skipped.length ? ', uygulanmayan ' + r.skipped.length : ''} · ${d.dataNote}`;
       st.pf = await readPortfolio(b, ctx);
       chart = await refreshChart(b, ctx, st, d.prices, d);
     } else if (notes.length) chart = await refreshChart(b, ctx, st, prices, null);
@@ -771,7 +848,7 @@ async function tick(b, ctx) {
   // Closed. Weekly reflection first (Friday evening or the weekend), or a first strategy when there is none.
   const reflectedDay = (String(st.strategyLines[0] || '').match(/^(\d{4}-\d{2}-\d{2})/) || [])[1] || '';
   const weekly = (c.day === 'Fri' && c.minutes >= 18 * 60 + 10) || c.day === 'Sat' || c.day === 'Sun';
-  const outdated = st.strategy && !String(st.strategyLines[0] || '').includes(STRATEGY_VERSION);
+  const outdated = isOutdated(st);
   if (!st.strategy || outdated || (weekly && (!reflectedDay || daysBetween(reflectedDay, today) >= 5))) return (await reflect(b, ctx, st)) + ' · ' + summary();
 
   // Evening/night analysis: once per coming session (after 18:15, or before the open if the evening one failed).
@@ -794,7 +871,7 @@ async function tick(b, ctx) {
   });
   await save([...lines.reverse(), ...d.head]);
   const chart = await refreshChart(b, ctx, st, prices, d);
-  return `akşam analizi: ${orders.length} emir ${forDay} için, ${d.watch.length} hisse takipte (${d.provider})${chart === 'ok' ? '' : ' · grafik: ' + chart} · ${summary()}`;
+  return `akşam analizi: ${orders.length} emir ${forDay} için, ${d.watch.length} hisse takipte (${d.provider}) · ${d.dataNote}${chart === 'ok' ? '' : ' · grafik: ' + chart} · ${summary()}`;
 }
 
 module.exports = {

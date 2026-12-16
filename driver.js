@@ -97,7 +97,9 @@ class Browser {
   async goto(url, timeout = 60000) {
     if (this.isFirefox) { await this.conn.send('browsingContext.navigate', { context: this.ctx, url, wait: 'complete' }, timeout); return; }
     const loaded = new Promise(resolve => { const fn = msg => { if (msg.method === 'Page.loadEventFired') { this.conn.listeners = this.conn.listeners.filter(l => l !== fn); resolve(); } }; this.conn.listeners.push(fn); });
-    await this.conn.send('Page.navigate', { url });
+    // Chrome shows its own error page (and fires "load") when the site cannot be reached: report it like Firefox does.
+    const nav = await this.conn.send('Page.navigate', { url });
+    if (nav.errorText && nav.errorText !== 'net::ERR_ABORTED') throw new Error('Sayfa açılamadı (' + nav.errorText + '): ' + url);
     await Promise.race([loaded, sleep(timeout).then(() => { throw new Error('Sayfa yüklenmedi: ' + url); })]);
   }
 

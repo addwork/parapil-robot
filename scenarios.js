@@ -8,11 +8,22 @@ const { featureSteps } = require('./site-features');
 const { lifeSteps } = require('./life');
 const { traderStep, traderTick } = require('./trader');
 
-// The first page open can fail on a short network hiccup (2026-12-15: Firefox "unknown error"): try again before giving up.
+// Open the login page and make sure it is really there. A network hiccup, a server error or an empty answer is
+// tried again (2026-12-15/16); the last error says what the page showed. Returns 'form' or 'session' (already signed in).
+const AUTH_WAITS = [20000, 40000, 60000];
 async function openAuth(b, ctx) {
-  for (let attempt = 1; ; attempt++) {
-    try { return await b.goto(ctx.base + 'auth.php'); }
-    catch (error) { if (attempt >= 3) throw new Error('Site açılamadı (3 deneme): ' + error.message); await sleep(20000); }
+  for (let attempt = 0; ; attempt++) {
+    let problem;
+    try {
+      await b.goto(ctx.base + 'auth.php');
+      const url = await b.url();
+      if (url.startsWith(ctx.base) && !/auth\.php/.test(url)) return 'session';
+      if (await b.waitFor('#login-identifier').catch(() => false)) return 'form';
+      problem = 'giriş formu yok · ' + await b.eval(`[location.href.split('?')[0], 'HTTP ' + ((performance.getEntriesByType('navigation')[0] || {}).responseStatus || '?'), document.title, (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').trim().slice(0, 160) || 'sayfa boş'].join(' · ')`);
+    } catch (error) { problem = error.message; }
+    if (attempt >= AUTH_WAITS.length) throw new Error('Giriş sayfası açılamadı (' + (attempt + 1) + ' deneme): ' + problem);
+    console.log('  giriş sayfası açılamadı, yeniden denenecek: ' + problem);
+    await sleep(AUTH_WAITS[attempt]);
   }
 }
 
@@ -28,11 +39,10 @@ async function login(b, ctx) {
 }
 
 async function signIn(b, ctx) {
-  await openAuth(b, ctx);
-  if (!/auth\.php/.test(await b.url())) return 'zaten oturum açık';
   let lastError = '';
   for (let attempt = 1; attempt <= 2; attempt++) {
-    if (attempt > 1) { await sleep(20000); await b.goto(ctx.base + 'auth.php'); if (!/auth\.php/.test(await b.url())) return 'zaten oturum açık'; }
+    if (attempt > 1) await sleep(20000);
+    if (await openAuth(b, ctx) === 'session') return 'zaten oturum açık';
     await b.fill('#login-identifier', ctx.config.email);
     await b.fill('#login-password', ctx.config.password);
     await b.eval(`(() => { const r = document.querySelector('#login-form input[name="remember_me"], input[name="remember_me"]'); if (r) r.checked = true; return true; })()`);
