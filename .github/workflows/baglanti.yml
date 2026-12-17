@@ -1,0 +1,25 @@
+# GitHub makinelerinden siteye ulaşılıyor mu? Bu dosya değişince ya da elle çalışır; giriş yapmaz, veri değiştirmez.
+name: Bağlantı testi
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/baglanti.yml']
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        makine: [1, 2, 3]
+    steps:
+      - name: Siteye bağlan
+        run: |
+          echo "::notice title=Makine::IP $(curl -s -m 10 https://api.ipify.org) · DNS $(getent ahosts www.parapil.com | awk '{print $1}' | sort -u | tr '\n' ' ')"
+          for deneme in 1 2 3; do
+            sonuc=$(curl -4 -sS -o /tmp/g.html -w 'HTTP %{http_code} · tcp %{time_connect} · tls %{time_appconnect} · toplam %{time_total} · %{size_download} bayt' -m 45 https://www.parapil.com/auth.php 2>&1 | tr '\n' ' ')
+            baslik=$(grep -o '<title>[^<]*' /tmp/g.html 2>/dev/null | head -1)
+            form=$(grep -c 'login-identifier' /tmp/g.html 2>/dev/null || true)
+            echo "::notice title=auth.php $deneme::$sonuc · $baslik · form $form"
+            sleep 5
+          done

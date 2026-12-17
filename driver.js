@@ -29,7 +29,7 @@ class Connection {
     this.ws = new WebSocket(this.url);
     this.ws.onmessage = event => {
       const msg = JSON.parse(event.data);
-      if (msg.id && this.pending.has(msg.id)) { const { resolve, reject } = this.pending.get(msg.id); this.pending.delete(msg.id); msg.error ? reject(new Error(msg.error.message || JSON.stringify(msg.error))) : resolve(msg.result); }
+      if (msg.id && this.pending.has(msg.id)) { const { resolve, reject } = this.pending.get(msg.id); this.pending.delete(msg.id); msg.error ? reject(new Error(msg.error.message || [msg.error, msg.message].filter(Boolean).join(': '))) : resolve(msg.result); }
       else this.listeners.forEach(fn => fn(msg));
     };
     await new Promise((resolve, reject) => { this.ws.onopen = resolve; this.ws.onerror = () => reject(new Error('WebSocket bağlantısı kurulamadı: ' + this.url)); });
