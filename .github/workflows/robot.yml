@@ -14,6 +14,9 @@
 name: Parapil robotu
 
 on:
+  # tetik.txt değiştirilip gönderilince bir kapalı piyasa turu çalışır (GitHub'a girmeden deneme için).
+  push:
+    paths: ['tetik.txt']
   workflow_dispatch:
     inputs:
       mod:
@@ -33,12 +36,12 @@ concurrency:
   group: parapil-robot
   cancel-in-progress: false
 
-# Makine siteye ulaşamıyorsa iş yeni bir makinede (yeni IP) sürer; ayrıntı calistir.yml içinde.
+# Makine siteye ulaşamıyorsa iş yeni bir makinede (yeni IP) sürer, en çok 6 makine; ayrıntı calistir.yml içinde.
 jobs:
   makine-1:
     uses: ./.github/workflows/calistir.yml
     with:
-      mod: ${{ inputs.mod || 'rutin' }}
+      mod: ${{ inputs.mod || 'kapali' }}
       tarayici: ${{ inputs.tarayici || 'firefox,edge' }}
       bitis: ${{ inputs.bitis }}
     secrets: inherit
@@ -47,7 +50,7 @@ jobs:
     if: needs.makine-1.outputs.ulasildi == 'hayir'
     uses: ./.github/workflows/calistir.yml
     with:
-      mod: ${{ inputs.mod || 'rutin' }}
+      mod: ${{ inputs.mod || 'kapali' }}
       tarayici: ${{ inputs.tarayici || 'firefox,edge' }}
       bitis: ${{ inputs.bitis }}
     secrets: inherit
@@ -56,7 +59,35 @@ jobs:
     if: needs.makine-2.outputs.ulasildi == 'hayir'
     uses: ./.github/workflows/calistir.yml
     with:
-      mod: ${{ inputs.mod || 'rutin' }}
+      mod: ${{ inputs.mod || 'kapali' }}
+      tarayici: ${{ inputs.tarayici || 'firefox,edge' }}
+      bitis: ${{ inputs.bitis }}
+    secrets: inherit
+  makine-4:
+    needs: makine-3
+    if: needs.makine-3.outputs.ulasildi == 'hayir'
+    uses: ./.github/workflows/calistir.yml
+    with:
+      mod: ${{ inputs.mod || 'kapali' }}
+      tarayici: ${{ inputs.tarayici || 'firefox,edge' }}
+      bitis: ${{ inputs.bitis }}
+      bekle: '240'
+    secrets: inherit
+  makine-5:
+    needs: makine-4
+    if: needs.makine-4.outputs.ulasildi == 'hayir'
+    uses: ./.github/workflows/calistir.yml
+    with:
+      mod: ${{ inputs.mod || 'kapali' }}
+      tarayici: ${{ inputs.tarayici || 'firefox,edge' }}
+      bitis: ${{ inputs.bitis }}
+    secrets: inherit
+  makine-6:
+    needs: makine-5
+    if: needs.makine-5.outputs.ulasildi == 'hayir'
+    uses: ./.github/workflows/calistir.yml
+    with:
+      mod: ${{ inputs.mod || 'kapali' }}
       tarayici: ${{ inputs.tarayici || 'firefox,edge' }}
       bitis: ${{ inputs.bitis }}
       son: true

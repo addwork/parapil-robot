@@ -1,5 +1,6 @@
 # Robotu tek bir GitHub makinesinde çalıştırır (robot.yml ve baglanti.yml çağırır).
-# Bazı GitHub makinelerinin bağlantısı web sunucusuna hiç ulaşmıyor (2026-12-15/17: sunucu kaydında istek yok).
+# Bazı GitHub makineleri Alastyr ağına hiç giremiyor: aynı makine google'ı açıyor, parapil.com ve alastyr.com'u
+# açamıyor (ölçüm 2026-12-17, olcum.yml).
 # O makinede beklemek işe yaramaz; bu yüzden önce bağlantı sınanır, ulaşılmıyorsa iş yeni makineye (yeni IP) bırakılır.
 name: Robotu çalıştır (parça)
 
@@ -9,6 +10,7 @@ on:
       mod: { type: string, required: true }
       tarayici: { type: string, default: 'firefox,edge' }
       bitis: { type: string, default: '' }
+      bekle: { type: string, default: '0' }    # başlamadan önce beklenecek saniye (engel geçiciyse zaman kazandırır)
       son: { type: boolean, default: false }   # son makine: ulaşılamazsa çalışma hatalı sayılır
       adres: { type: string, default: 'https://www.parapil.com' }
     secrets:
@@ -25,13 +27,17 @@ jobs:
     outputs:
       ulasildi: ${{ steps.baglanti.outputs.ulasildi }}
     steps:
+      - name: Bekle
+        if: inputs.bekle != '0'
+        env: { BEKLE: '${{ inputs.bekle }}' }
+        run: sleep "$BEKLE"
       - name: Siteye ulaşılıyor mu
         id: baglanti
         env:
           ADRES: ${{ inputs.adres }}
           SON: ${{ inputs.son }}
         run: |
-          for deneme in 1 2 3; do
+          for deneme in 1 2; do
             sonuc=$(curl -4 -sS -o "$RUNNER_TEMP/giris.html" -w 'HTTP %{http_code}' --connect-timeout 15 -m 40 "$ADRES/auth.php" 2>&1 | tr '\n' ' ') || true
             if grep -q 'login-identifier' "$RUNNER_TEMP/giris.html" 2>/dev/null; then
               echo "ulasildi=evet" >> "$GITHUB_OUTPUT"; echo "Siteye ulaşıldı ($sonuc)"; exit 0

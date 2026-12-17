@@ -46,12 +46,27 @@ class Connection {
 }
 
 class Browser {
-  static async launch(name, { width = 1440, height = 900, headless = true } = {}) {
+  // A browser sometimes does not come up on a busy runner (Edge, 2026-12-17 00:30): start over with a new profile and port.
+  static async launch(name, options = {}) {
     const exe = findExe(name);
     if (!exe) throw new Error(name + ' bu bilgisayarda bulunamadı');
+    for (let attempt = 1; ; attempt++) {
+      const started = [];
+      try { return await Browser.launchOnce(name, exe, options, started); }
+      catch (error) {
+        for (const b of started) await b.close().catch(() => {});
+        if (attempt >= 3) throw new Error(error.message + ' (' + attempt + ' deneme)');
+        console.log('  ' + name + ' açılamadı, yeniden denenecek: ' + error.message);
+        await sleep(5000);
+      }
+    }
+  }
+
+  static async launchOnce(name, exe, { width = 1440, height = 900, headless = true } = {}, started = []) {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'parapil-robot-' + name + '-'));
     const port = 9400 + Math.floor(Math.random() * 400);
     const browser = new Browser(name, profile);
+    started.push(browser);
     if (name === 'firefox') {
       fs.writeFileSync(path.join(profile, 'user.js'), [
         'user_pref("remote.active-protocols",1);', 'user_pref("browser.shell.checkDefaultBrowser",false);',
