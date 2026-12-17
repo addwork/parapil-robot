@@ -70,10 +70,11 @@ izlemesi atlanır.
 |---|---|---|
 | Hafta içi 10:05–13:55 | Canlı izleme, öğleden önce (sanal trader: akşam emirleri açılışta, ~45 dk'da bir yapay zekâ kararı, 5 dk'da bir stop/hedef) | Firefox |
 | Hafta içi 14:00–kapanış | Canlı izleme, öğleden sonra (aynı trader akışı + ~17:35 kapanış kararı) | Firefox |
-| Hafta içi 18:30 | Kapalı piyasa turu + trader akşam analizi | Firefox + Edge |
-| Hafta içi 20:30, 22:00, 00:30 | Kapalı piyasa turu | Edge / Firefox / Edge |
-| Her gün 05:30 | Kapalı piyasa turu (gece veri işlerinden sonra) | Firefox |
-| Hafta sonu 11:00, 17:00, 22:00 | Kapalı piyasa turu | Firefox + Edge |
+| Hafta içi 09:00 | Kapalı piyasa turu | Firefox + Edge |
+| Hafta sonu 11:00, 17:00 | Kapalı piyasa turu | Firefox + Edge |
+
+Gece çalışmaz (2026-12-17): Alastyr güvenlik duvarı GitHub IP'lerini geceleri daha sık engelliyor. Trader akşam
+analizini öğleden sonraki izlemenin sonunda (18:15 sonrası) yapar.
 
 Canlı izleme; seans saatinde fiyatlar 10 dakika değişmezse, sayfa "kapalı/bağlantı bekleniyor" gösterirse ya da bellek
 ve öğe sayısı anormal büyürse admin'e uyarı yazar.

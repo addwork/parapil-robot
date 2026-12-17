@@ -7,10 +7,9 @@
 # Takvim (İstanbul saati) sitede, includes/robot_dispatch.php içinde:
 #   Hafta içi 10:05–13:55 ve 14:00–kapanış  Canlı izleme · Firefox (sanal trader seans boyunca işlem yapar:
 #                          akşam emirleri açılışta, ~45 dakikada bir yapay zekâ kararı, 5 dakikada bir stop/hedef)
-#   Hafta içi 18:30 (trader akşam analizi), 20:30, 22:00, 00:30  Kapalı piyasa turu
-#   Hafta içi 18:30, 22:00 Kapalı piyasa turu · Firefox + Edge
-#   Her gün   05:30        Kapalı piyasa turu · Firefox
-#   Hafta sonu 11:00, 17:00, 22:00  Kapalı piyasa turu · Firefox + Edge
+#   Hafta içi 09:00        Kapalı piyasa turu · Firefox + Edge
+#   Hafta sonu 11:00, 17:00  Kapalı piyasa turu · Firefox + Edge
+#   Gece çalışmaz; trader akşam analizini öğleden sonraki izlemenin sonunda (18:15 sonrası) yapar.
 name: Parapil robotu
 
 on:
