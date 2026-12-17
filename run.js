@@ -99,5 +99,7 @@ async function runBrowser(name) {
   for (const dir of dirs.slice(0, Math.max(0, dirs.length - 300))) fs.rmSync(path.join(ROOT, 'raporlar', dir), { recursive: true, force: true });
   const failed = results.flatMap(r => r.steps.filter(s => !s.ok).map(s => `${r.browser}: ${s.step} — ${s.error}`));
   console.log(failed.length ? `\n${failed.length} sorun:\n` + failed.join('\n') : '\nTüm adımlar başarılı.');
+  // Shown on the run page (and in the public API) without opening the log.
+  if (process.env.GITHUB_ACTIONS) failed.forEach(f => console.log('::error title=Robot::' + f.replace(/\s+/g, ' ').slice(0, 600)));
   process.exit(failed.length ? 1 : 0);
 })();

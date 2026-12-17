@@ -33,32 +33,31 @@ concurrency:
   group: parapil-robot
   cancel-in-progress: false
 
+# Makine siteye ulaşamıyorsa iş yeni bir makinede (yeni IP) sürer; ayrıntı calistir.yml içinde.
 jobs:
-  robot:
-    runs-on: ubuntu-latest
-    timeout-minutes: 350
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Modu belirle
-        id: plan
-        env:
-          SCHEDULE: ${{ github.event.schedule }}
-          IN_MOD: ${{ inputs.mod }}
-          IN_BROWSERS: ${{ inputs.tarayici }}
-          IN_UNTIL: ${{ inputs.bitis }}
-        run: |
-          case "$SCHEDULE" in
-            '')             echo "mod=${IN_MOD:-rutin}" >> "$GITHUB_OUTPUT"; echo "browsers=${IN_BROWSERS:-firefox,edge}" >> "$GITHUB_OUTPUT"; echo "until=${IN_UNTIL}" >> "$GITHUB_OUTPUT" ;;
-            *)              echo "mod=kapali"  >> "$GITHUB_OUTPUT"; echo "browsers=firefox,edge" >> "$GITHUB_OUTPUT"; echo "until=" >> "$GITHUB_OUTPUT" ;;
-          esac
-      - name: Robotu çalıştır
-        env:
-          ROBOT_EMAIL: ${{ secrets.ROBOT_EMAIL }}
-          ROBOT_PASSWORD: ${{ secrets.ROBOT_PASSWORD }}
-          ROBOT_BASE_URL: https://www.parapil.com
-          ROBOT_BROWSERS: ${{ steps.plan.outputs.browsers }}
-          TMPDIR: ${{ runner.temp }}
-        run: node run.js --mod=${{ steps.plan.outputs.mod }} ${{ steps.plan.outputs.until && format('--bitis={0}', steps.plan.outputs.until) || '' }}
+  makine-1:
+    uses: ./.github/workflows/calistir.yml
+    with:
+      mod: ${{ inputs.mod || 'rutin' }}
+      tarayici: ${{ inputs.tarayici || 'firefox,edge' }}
+      bitis: ${{ inputs.bitis }}
+    secrets: inherit
+  makine-2:
+    needs: makine-1
+    if: needs.makine-1.outputs.ulasildi == 'hayir'
+    uses: ./.github/workflows/calistir.yml
+    with:
+      mod: ${{ inputs.mod || 'rutin' }}
+      tarayici: ${{ inputs.tarayici || 'firefox,edge' }}
+      bitis: ${{ inputs.bitis }}
+    secrets: inherit
+  makine-3:
+    needs: makine-2
+    if: needs.makine-2.outputs.ulasildi == 'hayir'
+    uses: ./.github/workflows/calistir.yml
+    with:
+      mod: ${{ inputs.mod || 'rutin' }}
+      tarayici: ${{ inputs.tarayici || 'firefox,edge' }}
+      bitis: ${{ inputs.bitis }}
+      son: true
+    secrets: inherit

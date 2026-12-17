@@ -1,0 +1,62 @@
+# Robotu tek bir GitHub makinesinde çalıştırır (robot.yml ve baglanti.yml çağırır).
+# Bazı GitHub makinelerinin bağlantısı web sunucusuna hiç ulaşmıyor (2026-12-15/17: sunucu kaydında istek yok).
+# O makinede beklemek işe yaramaz; bu yüzden önce bağlantı sınanır, ulaşılmıyorsa iş yeni makineye (yeni IP) bırakılır.
+name: Robotu çalıştır (parça)
+
+on:
+  workflow_call:
+    inputs:
+      mod: { type: string, required: true }
+      tarayici: { type: string, default: 'firefox,edge' }
+      bitis: { type: string, default: '' }
+      son: { type: boolean, default: false }   # son makine: ulaşılamazsa çalışma hatalı sayılır
+      adres: { type: string, default: 'https://www.parapil.com' }
+    secrets:
+      ROBOT_EMAIL: { required: false }
+      ROBOT_PASSWORD: { required: false }
+    outputs:
+      ulasildi:
+        value: ${{ jobs.robot.outputs.ulasildi }}
+
+jobs:
+  robot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      ulasildi: ${{ steps.baglanti.outputs.ulasildi }}
+    steps:
+      - name: Siteye ulaşılıyor mu
+        id: baglanti
+        env:
+          ADRES: ${{ inputs.adres }}
+          SON: ${{ inputs.son }}
+        run: |
+          for deneme in 1 2 3; do
+            sonuc=$(curl -4 -sS -o "$RUNNER_TEMP/giris.html" -w 'HTTP %{http_code}' --connect-timeout 15 -m 40 "$ADRES/auth.php" 2>&1 | tr '\n' ' ') || true
+            if grep -q 'login-identifier' "$RUNNER_TEMP/giris.html" 2>/dev/null; then
+              echo "ulasildi=evet" >> "$GITHUB_OUTPUT"; echo "Siteye ulaşıldı ($sonuc)"; exit 0
+            fi
+            echo "Deneme $deneme: $sonuc"; sleep 10
+          done
+          echo "ulasildi=hayir" >> "$GITHUB_OUTPUT"
+          mesaj="IP $(curl -s -m 10 https://api.ipify.org || echo '?') · $(TZ=Europe/Istanbul date '+%d.%m.%Y %H:%M') · $sonuc"
+          if [ "$SON" = "true" ]; then echo "::error title=Siteye ulaşılamadı::$mesaj"; exit 1; fi
+          echo "::warning title=Siteye ulaşılamadı, yeni makine denenecek::$mesaj"
+      - uses: actions/checkout@v4
+        if: steps.baglanti.outputs.ulasildi == 'evet'
+      - uses: actions/setup-node@v4
+        if: steps.baglanti.outputs.ulasildi == 'evet'
+        with:
+          node-version: '24'
+      - name: Robotu çalıştır
+        if: steps.baglanti.outputs.ulasildi == 'evet'
+        env:
+          ROBOT_EMAIL: ${{ secrets.ROBOT_EMAIL }}
+          ROBOT_PASSWORD: ${{ secrets.ROBOT_PASSWORD }}
+          ROBOT_BASE_URL: ${{ inputs.adres }}
+          ROBOT_BROWSERS: ${{ inputs.tarayici }}
+          MOD: ${{ inputs.mod }}
+          BITIS: ${{ inputs.bitis }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          if [ "$MOD" = "baglanti" ]; then node baglanti-testi.js; else node run.js "--mod=$MOD" ${BITIS:+"--bitis=$BITIS"}; fi

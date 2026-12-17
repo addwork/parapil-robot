@@ -1,7 +1,7 @@
 // Opens the login page in the robot's browsers without signing in; results become public run annotations.
 'use strict';
 const { Browser, sleep } = require('./driver');
-const base = process.env.ROBOT_BASE_URL || 'https://www.parapil.com/';
+const base = String(process.env.ROBOT_BASE_URL || 'https://www.parapil.com').replace(/\/?$/, '/');
 const say = (title, text) => console.log(`::notice title=${title}::${String(text).replace(/\s+/g, ' ').slice(0, 900)}`);
 (async () => {
   for (const name of ['firefox', 'edge']) {
