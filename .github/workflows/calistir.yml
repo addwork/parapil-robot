@@ -41,7 +41,7 @@ jobs:
           echo "ulasildi=hayir" >> "$GITHUB_OUTPUT"
           mesaj="IP $(curl -s -m 10 https://api.ipify.org || echo '?') · $(TZ=Europe/Istanbul date '+%d.%m.%Y %H:%M') · $sonuc"
           if [ "$SON" = "true" ]; then echo "::error title=Siteye ulaşılamadı::$mesaj"; exit 1; fi
-          echo "::warning title=Siteye ulaşılamadı, yeni makine denenecek::$mesaj"
+          echo "::warning title=Siteye ulaşılamadı · yeni makine denenecek::$mesaj"
       - uses: actions/checkout@v4
         if: steps.baglanti.outputs.ulasildi == 'evet'
       - uses: actions/setup-node@v4
