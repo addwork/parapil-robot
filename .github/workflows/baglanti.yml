@@ -2,8 +2,6 @@
 name: Bağlantı testi
 on:
   workflow_dispatch:
-  push:
-    paths: ['.github/workflows/baglanti.yml', '.github/workflows/calistir.yml', 'driver.js']
 jobs:
   makine-1:
     uses: ./.github/workflows/calistir.yml
@@ -12,4 +10,4 @@ jobs:
     needs: makine-1
     if: needs.makine-1.outputs.ulasildi == 'hayir'
     uses: ./.github/workflows/calistir.yml
-    with: { mod: baglanti, son: true }
+    with: { mod: baglanti }
