@@ -44,6 +44,13 @@ noktası üzerinden Gemini'ye sorar; Gemini yanıt vermezse veya bozuk yanıt ve
   kontrolü, ~17:35 kapanış kararı. Akşam analizi ertesi açılış için emir (EMİR) verir.
 - **İşlemsiz deneme:** `ROBOT_TRADER_DENEME=1` ile not, işlem ve grafik kaydı yapılmaz, yalnızca konsola yazılır.
 - **Haftalık:** cuma akşamı / hafta sonu kendi sonuçlarına bakar, "Strateji defteri (robot)" notunu yeniden yazar.
+- **Araştırma:** yapay zekâ önce en fazla 5 aday seçer; robot her birinin dosyasını açar: teknik analiz (`teknik.js`, sitenin kendi
+  gösterge, formasyon ve seviye modülleriyle), KAP'taki son finansal rapor, geçmiş çeyrekler, değerleme, analist hedefleri ve KAP
+  açıklamaları (`api_robot_trader_research.php`). Son karar dosyalar okunduktan sonra verilir. Dosyasız ya da tezsiz alım yapılmaz.
+- **Yatırım tezi:** her alımın nedeni, hedef fiyatı, vadesi, hedef hesabı ve tezi bozacak olay "Yatırım tezleri (robot)" notuna
+  yazılır, sonraki kararlarda karşısına çıkar. Tez güçlenirse eldeki hisseye ekleme yapılabilir.
+- **Çizimler:** incelenen her hissenin destek/direnç bölgeleri, trend çizgileri ve formasyonu Piyasalar grafiğine çizilir ve saklanır;
+  yalnız yeniden incelenen hissenin eski analizi yenilenir (en çok 400 çizim).
 - **Anayasa:** yalnız nakit; alım yalnız en çok işlem gören 300 hisseden; özsermayenin %5'inden küçük alım yok; stop
   aşağı inmez; defter okunamazsa işlem yapılmaz. Hedef fiyat isteğe bağlıdır. En fazla 10 pozisyon, işlemde %0,2 komisyon.
 - Defter: "Trader defteri (robot)" notu (her işlem ve gerekçesi). Uç noktada günlük 80 çağrı sınırı vardır.
