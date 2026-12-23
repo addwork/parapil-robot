@@ -370,18 +370,24 @@ function fileText(symbol, r, short) {
   return `### ${symbol}\nTEKNİK ANALİZ: ${r.tech ? JSON.stringify(r.tech) : 'alınamadı'}\nŞİRKET DOSYASI: ${f ? JSON.stringify(f) : 'alınamadı'}`;
 }
 
-// ---- Theses: "2026-12-23 10:20 · TEZ · THYAO · hedef 450,00 ₺ · vade 2027-03-23 · NEDEN: … · HESAP: … · BOZULURSA: …" (newest first) ----
-function thesisLine(stamp, symbol, o, kind) {
+// ---- Theses: "2026-12-23 10:20 · TEZ · THYAO · hedef 450,00 ₺ · vade 2027-03-23 · TEKNİK: … · BİLANÇO: … · KARŞI: … · HESAP: … · BOZULURSA: …" (newest first) ----
+// pe: today's P/E and price, so the P/E the target implies stands next to the claim.
+function thesisLine(stamp, symbol, o, kind, pe = null) {
   const days = Math.max(1, Math.min(1095, Math.round(Number(o.horizon_days) || 0)));
   const until = new Date(Date.parse(isoDay() + 'T12:00:00Z') + days * 86400000).toISOString().slice(0, 10);
-  return `${stamp} · ${kind} · ${symbol}${Number(o.target) > 0 ? ' · hedef ' + tl(Number(o.target)) + ' ₺' : ''} · vade ${until} · NEDEN: ${clean(o.thesis, 700)}${o.target_math ? ' · HESAP: ' + clean(o.target_math, 300) : ''}${o.exit_if ? ' · BOZULURSA: ' + clean(o.exit_if, 300) : ''}`;
+  return `${stamp} · ${kind} · ${symbol}${Number(o.target) > 0 ? ' · hedef ' + tl(Number(o.target)) + ' ₺' : ''} · vade ${until} · TEKNİK: ${clean(o.technical, 350)} · BİLANÇO: ${clean(o.fundamentals, 350)}${o.story ? ' · HİKÂYE: ' + clean(o.story, 250) : ''} · KARŞI: ${clean(o.against, 250)} · HESAP: ${clean(o.target_math, 300)}${pe && pe.pe > 0 && pe.price > 0 && Number(o.target) > 0 ? ` (hedefte F/K ${r1(pe.pe * o.target / pe.price)}, bugün ${r1(pe.pe)})` : ''}${o.exit_if ? ' · BOZULURSA: ' + clean(o.exit_if, 300) : ''}`;
 }
-// A thesis argues with figures: what is wrong with it, or '' when it is complete.
-const figures = t => (String(t || '').match(/\d+(?:[.,]\d+)?/g) || []).length;
+// A thesis argues with evidence, in separate parts so none can be skipped. Repeating the target, stop or term is not evidence.
+// Returns what is missing, or '' when the thesis is complete.
+function evidence(text, o) {
+  const own = [o.target, o.stop, o.horizon_days].map(Number);
+  return (String(text || '').match(/\d+(?:[.,]\d+)?/g) || []).filter(x => !own.includes(Number(x.replace(',', '.')))).length;
+}
 function thesisGap(o) {
-  if (String(o.thesis || '').trim().length < 60) return 'tezi yok';
-  if (figures(o.thesis) < 2) return 'tezinde sayı yok';
-  if (figures(o.target_math) < 2) return 'hedefin hesabı yok';
+  if (evidence(o.technical, o) < 2) return 'teknik kanıtı yok';
+  if (evidence(o.fundamentals, o) < 2) return 'bilanço kanıtı yok';
+  if (String(o.against || '').trim().length < 20) return 'karşı kanıt yazılmamış';
+  if (evidence(o.target_math, o) < 2) return 'hedefin hesabı yok';
   if (!(Number(o.horizon_days) > 0)) return 'vadesi yok';
   return '';
 }
@@ -433,11 +439,14 @@ BİR HİSSEYE BAKARKEN SIRAYLA:
 
 HER ALIMIN BİR YATIRIM TEZİ OLUR: "Bunu şu nedenle alıyorum, şu tarihe kadar şu fiyata gitmesini bekliyorum, şu olursa yanılmışım demektir."
 - horizon_days: beklediğin süre (3 gün de olur, 90 gün de, 365 gün de). target: o sürede beklediğin satış fiyatı; robot bu fiyatta satar.
-- thesis ve target_math SAYI içermek zorunda; "güçlü büyüme", "analist hedefi" gibi genel sözler tez değildir ve robot böyle alımı uygulamaz.
-  İyi örnek: "Satış yılbaşından beri %33, faaliyet kârı %31 arttı; net zarar kur kaynaklı. Fiyat 55 günlük zirve 118'i 1,9 kat hacimle kırdı,
-  3 ayda endeksten %12 güçlü." / "Yıllık kâr 9,1 ₺ x F/K 14 = 127; formasyon hedefi 131."
+- Tez dört zorunlu bölümdür; eksik ya da sayısız bölümle alım UYGULANMAZ (hedefi, stopu, vadeyi tekrar yazmak kanıt sayılmaz):
+  technical: haftalık/günlük trend, kırılım ve hacmi, endekse göre güç, kazanç/risk. Örnek: "Haftalık trend yukarı; 55 günlük zirve 118'i 4 gün önce
+  1,9 kat hacimle kırdı; 3 ayda endeksten %12 güçlü; kazanç/risk 2,6."
+  fundamentals: son KAP bilançosu ve değerleme. Örnek: "9 ayda satış %17, faaliyet kârı %31 arttı; işletme nakdi 4,5 milyar; F/K 9, sektörüne göre ucuz."
+  story: şirketin hikâyesi; fiyata yansımadığını düşündüğün gelişme, tarihiyle.
+  against: bu alıma karşı EN GÜÇLÜ kanıt, sayıyla. Bunu bulamıyorsan yeterince bakmadın demektir.
 - target_math: hedefe nasıl ulaştığının HESABI. Kısa vadede direnç, formasyon hedefi ya da ölçülü hareket; uzun vadede beklenen kâr x makul F/K
-  gibi. Hedef 2 kat da olabilir 20 kat da, ama rakamlar taşımalı: hedefteki F/K ve piyasa değeri makul mü, yaz.
+  gibi. Analist hedefini alıp geriye doğru F/K uydurma; F/K'nın bugünkünden yükseleceğini varsayıyorsan nedenini yaz. Hedef 2 kat da olabilir 20 kat da, ama rakamlar taşımalı: hedefteki F/K ve piyasa değeri makul mü, yaz.
 - exit_if: tezi bozacak somut olay (bir fiyat, bir bilanço kalemi, bir haber).
 - Vade boyunca tezi izlersin. Günlük dalgalanma tezi bozmaz; yeni bilanço, KAP haberi ya da kırılan ana destek bozabilir. Tez güçlenirse
   hedefi yükseltip vadeyi uzatabilir, hisseye EKLEME yapabilirsin. Zarardaki hisseye yalnız yeni ve olumlu bir bilgi varsa ekle;
@@ -499,7 +508,7 @@ ${d.goal}
 
 PORTFÖY: nakit ${tl(d.cash)} ₺ (%${r1(d.cash / (d.equity || 1) * 100)}) · özsermaye ${tl(d.equity)} ₺ (başlangıç ${tl(START_CAPITAL)} ₺, toplam ${r1((d.equity / START_CAPITAL - 1) * 100)}%) · bugünkü alım ${d.buysToday}/${LIMITS.buysPerDay}
 Açık pozisyonlar:
-${d.positions.length ? d.positions.map(p => `- ${p.symbol}: ${p.lots} lot · özsermayenin %${r1(p.lots * p.price / (d.equity || 1) * 100)}'i · maliyet ${p.cost} (komisyon dahil) · fiyat ${p.price} · K/Z ${p.pnlPct}% · stop ${p.stop ?? '-'} · hedef ${p.target || '-'} · ${p.boughtAt ? p.boughtAt + "'de alındı" : p.days + ' gündür elde'}${p.why ? ' · alış nedeni: ' + p.why : ''}\n    ${p.thesis || 'TEZİ YOK: dosyasına bak, adjust içinde thesis, horizon_days, target, target_math ve exit_if ile tezini yaz ya da sat'}`).join('\n') : '(yok)'}
+${d.positions.length ? d.positions.map(p => `- ${p.symbol}: ${p.lots} lot · özsermayenin %${r1(p.lots * p.price / (d.equity || 1) * 100)}'i · maliyet ${p.cost} (komisyon dahil) · fiyat ${p.price} · K/Z ${p.pnlPct}% · stop ${p.stop ?? '-'} · hedef ${p.target || '-'} · ${p.boughtAt ? p.boughtAt + "'de alındı" : p.days + ' gündür elde'}${p.why ? ' · alış nedeni: ' + p.why : ''}\n    ${p.thesis || 'TEZİ YOK: dosyasına bak, adjust içinde tezini yaz (technical, fundamentals, story, against, horizon_days, target, target_math, exit_if) ya da sat'}`).join('\n') : '(yok)'}
 
 ELDEKİLERİN DOSYALARI:
 ${d.files || '(yok)'}
@@ -540,8 +549,8 @@ JSON şeması:
 BU ADIMDA ALIM YAZMA: almayı ya da eklemeyi düşündüğün hisseleri "research" listesine yaz (en fazla ${RESEARCH_MAX}); dosyaları gelince karar vereceksin.
 ${d.mustResearch ? 'BU KARARDA EN AZ 3 YENİ ADAY ARAŞTIR (elinde olmayan). Nakit azsa da araştır: elindeki en zayıf hisseden belirgin biçimde iyisi varsa onu satıp geçebilirsin; araştırmak almak zorunda olmak değildir.' : 'Yeni aday yoksa research boş kalsın.'} Tablodaki farklı gruplara bak: yalnız en çok yükselenlere değil,
 hacimle kırılım yapanlara ve ucuz kalıp kârı büyüyenlere de.
-sell_pct pozisyonun yüzdesidir (100 = tamamı). adjust'ta target 0 = hedef yok; tez yazmak ya da güncellemek için aynı satıra thesis, horizon_days,
-target_math ve exit_if ekle (yalnız yeni bilgi varsa).
+sell_pct pozisyonun yüzdesidir (100 = tamamı). adjust'ta target 0 = hedef yok; tez yazmak ya da güncellemek için aynı satıra technical, fundamentals, story, against,
+horizon_days, target_math ve exit_if ekle (yalnız yeni bilgi varsa).
 orders ve adjust boş olabilir; değişiklik gerekmiyorsa boş bırak. İşlem yapmıyorsan market_view içinde nedenini kısaca yaz.
 watchlist: almayı düşündüğün ve yakından izlemek istediğin hisselerin TAM listesi (en fazla 12; eldekiler otomatik eklenir).
 levels: takip ettiğin ve elindeki hisseler için grafiğe çizilecek destek/direnç seviyeleri (hisse başına en fazla 3+3, fiyat verisiyle tutarlı).`;
@@ -557,7 +566,7 @@ ${d.files}
 JSON şeması (ilk yanıtının yerine geçer):
 {"market_view": "piyasa hakkında 1-2 cümle",
  "research_notes": [{"symbol": "ASELS", "verdict": "al | izle | geç", "note": "teknik ve temelden EN önemli neden, sayıyla, tek cümle"}],
- "orders": [{"symbol": "ASELS", "side": "BUY", "budget_pct": 30, "stop": 298.1, "target": 450, "horizon_days": 90, "thesis": "neden bu hisse, neden şimdi: teknik, bilanço ve hikâyeden sayılarla 2-4 cümle", "target_math": "hedefin hesabı", "exit_if": "tezi bozacak olay", "reason": "tek cümle özet"},
+ "orders": [{"symbol": "ASELS", "side": "BUY", "budget_pct": 30, "stop": 298.1, "target": 450, "horizon_days": 90, "technical": "sayılarla teknik kanıt", "fundamentals": "sayılarla bilanço ve değerleme kanıtı", "story": "hikâye", "against": "alıma karşı en güçlü kanıt", "target_math": "hedefin hesabı", "exit_if": "tezi bozacak olay", "reason": "tek cümle özet"},
             {"symbol": "THYAO", "side": "SELL", "sell_pct": 100, "reason": "kısa gerekçe"}],
  "adjust": [], "watchlist": ["ALARK"], "levels": []}
 budget_pct bu alımda harcanacak tutarın özsermayeye oranıdır (100'e kadar). Elindeki bir hisseye BUY yazarsan ekleme olur. research_notes'a dosyası açılan HER hisseyi yaz.`;
@@ -907,13 +916,13 @@ async function decide(b, ctx, st, kind, extra = {}) {
   }
   for (const n of list(ai.research_notes).slice(0, RESEARCH_MAX).reverse()) if (n && files[sym(n.symbol)]) head.unshift(`${stamp} · ARAŞTIRMA · ${sym(n.symbol)} · ${clean(n.verdict, 12)} · ${clean(n.note, 260)}`);
   if (blocked.length) head.unshift(`${stamp} · NOT · uygulanmayan emirler: ${blocked.join('; ')}`);
-  const theses = [], adjusted = new Set();
+  const theses = [], adjusted = new Set(), peOf = x => { const m = st.market.find(q => q.symbol === x); return m ? { pe: m.pe, price: prices[x] || m.price } : null; };
   for (const a of list(ai.adjust).slice(0, LIMITS.positions * 2)) {
     const p = positions.find(x => x.symbol === sym(a.symbol));
     if (!p || adjusted.has(p.symbol)) continue;
-    if (!a.stop && !a.thesis && a.target === undefined) continue;
+    if (!a.stop && !a.technical && a.target === undefined) continue;
     adjusted.add(p.symbol);
-    if (!thesisGap(a)) theses.push(thesisLine(stamp, p.symbol, { ...a, target: Number(a.target) > 0 ? a.target : p.target }, p.thesis ? 'GÜNCELLEME' : 'TEZ'));
+    if (!thesisGap(a)) theses.push(thesisLine(stamp, p.symbol, { ...a, target: Number(a.target) > 0 ? a.target : p.target }, p.thesis ? 'GÜNCELLEME' : 'TEZ', peOf(p.symbol)));
     const price = prices[p.symbol] || Infinity, asked = Number(a.stop) || 0;
     // Constitution: a stop never moves down. Unchanged levels are not written again.
     const stop = asked > 0 && asked < price ? Math.max(asked, p.stop || 0) : p.stop || 0;
@@ -931,12 +940,12 @@ async function decide(b, ctx, st, kind, extra = {}) {
     .slice(0, 14);
   if (watch.length) head.unshift(`${stamp} · İZLEME · ${watch.join(', ')}`);
   const drawings = Object.fromEntries(Object.entries(files).filter(([, f]) => f.drawings.length).map(([s, f]) => [s, f.drawings]));
-  return { head, orders, provider, prices, watch, levels, drawings, theses, stamp, dataNote: `${st.market.length} hisse tarandı${researched ? ', ' + candidates.join(' ') + ' araştırıldı' : ''}` };
+  return { head, orders, provider, prices, watch, levels, drawings, theses, peOf, stamp, dataNote: `${st.market.length} hisse tarandı${researched ? ', ' + candidates.join(' ') + ' araştırıldı' : ''}` };
 }
 
 // Theses of the orders that were placed, plus rewritten ones; the note keeps every thesis (newest first).
 async function saveTheses(b, ctx, st, d, symbols) {
-  const lines = [...d.orders.filter(o => String(o.side || '').toUpperCase() === 'BUY' && symbols.includes(String(o.symbol).toUpperCase().replace(/^BIST:/, ''))).map(o => thesisLine(d.stamp, String(o.symbol).toUpperCase().replace(/^BIST:/, ''), o, 'TEZ')), ...d.theses];
+  const lines = [...d.orders.filter(o => String(o.side || '').toUpperCase() === 'BUY' && symbols.includes(String(o.symbol).toUpperCase().replace(/^BIST:/, ''))).map(o => thesisLine(d.stamp, String(o.symbol).toUpperCase().replace(/^BIST:/, ''), o, 'TEZ', d.peOf(String(o.symbol).toUpperCase().replace(/^BIST:/, '')))), ...d.theses];
   if (!lines.length) return;
   st.theses = [...lines, ...st.theses].slice(0, 200);
   await writeNote(b, ctx, THESIS_TITLE, st.theses);
