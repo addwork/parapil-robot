@@ -892,7 +892,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
     trigger: extra.trigger || '', forDay: extra.forDay || '',
   };
   const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: decisionPrompt(kind, data) }];
-  const first = await askAI(b, messages, 30000, 'high');
+  const first = await askAI(b, messages, 20000, 'medium');
   let ai = first.data, provider = first.provider;
   const sym = x => String(x || '').toUpperCase().replace(/^BIST:/, '');
   const isBuy = o => String(o.side || '').toUpperCase() === 'BUY';
@@ -908,7 +908,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
     const readable = candidates.filter(s => files[s].file && files[s].tech);
     if (readable.length) try {
       const talk = [...messages, { role: 'assistant', content: JSON.stringify(ai) }, { role: 'user', content: researchPrompt({ gaps: thesisGaps(ai), cash: data.cash, equity: data.equity, files: readable.map(s => fileText(s, files[s], held.has(s))).join('\n\n') }) }];
-      const second = await askAI(b, talk, 30000, 'high');
+      const second = await askAI(b, talk, 20000, 'medium'); // 'high' ran into the length limit in 2 of 8 trials (2026-12-23)
       // Levels and watchlist of the first answer stay unless the second one gives its own.
       ai = { ...ai, ...second.data, watchlist: list(second.data.watchlist).length ? second.data.watchlist : ai.watchlist, levels: [...list(second.data.levels), ...list(ai.levels)], adjust: [...list(second.data.adjust), ...list(ai.adjust)], strategy: ai.strategy };
       provider = second.provider; researched = true;
