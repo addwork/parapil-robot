@@ -541,7 +541,7 @@ ${d.table}
 JSON şeması:
 {"market_view": "piyasa hakkında 1-2 cümle",
  "research": ["ASELS", "BIMAS"],
- "orders": [{"symbol": "ASELS", "side": "SELL", "sell_pct": 100, "reason": "kısa gerekçe"}],
+ "orders": [{"symbol": "ASELS", "side": "SELL", "sell_pct": 100, "replaced_by": "yerine alacağın hisse, yoksa boş", "reason": "kısa gerekçe"}],
  "adjust": [{"symbol": "EREGL", "stop": 30.5, "target": 40, "reason": "stop yukarı çekildi"}],
  "watchlist": ["ALARK", "TAVHL"],
  "levels": [{"symbol": "ALARK", "support": [98.5, 95], "resistance": [104, 110]}],
@@ -570,10 +570,18 @@ ${(d.gaps || []).length ? `ELİNDEKİLERİN EKSİK TEZLERİ: ${d.gaps.join('; ')
 {"market_view": "piyasa hakkında 1-2 cümle",
  "research_notes": [{"symbol": "ASELS", "verdict": "al | izle | geç", "note": "teknik ve temelden EN önemli neden, sayıyla, tek cümle"}],
  "orders": [{"symbol": "ASELS", "side": "BUY", "budget_pct": 30, "stop": 298.1, "target": 450, "horizon_days": 90, "technical": "sayılarla teknik kanıt", "fundamentals": "sayılarla bilanço ve değerleme kanıtı", "story": "hikâye", "against": "alıma karşı en güçlü kanıt", "target_math": "hedefin hesabı", "exit_if": "tezi bozacak olay", "reason": "tek cümle özet"},
-            {"symbol": "THYAO", "side": "SELL", "sell_pct": 100, "reason": "kısa gerekçe"}],
+            {"symbol": "THYAO", "side": "SELL", "sell_pct": 100, "replaced_by": "yerine alacağın hisse, yoksa boş", "reason": "kısa gerekçe"}],
  "adjust": [{"symbol": "TOASO", "stop": 280, "target": 350, "horizon_days": 90, "technical": "…", "fundamentals": "…", "story": "…", "against": "…", "target_math": "…", "exit_if": "…", "reason": "…"}],
  "watchlist": ["ALARK"], "levels": []}
 budget_pct bu alımda harcanacak tutarın özsermayeye oranıdır (100'e kadar). Elindeki bir hisseye BUY yazarsan ekleme olur. research_notes'a dosyası açılan HER hisseyi yaz.`;
+}
+
+function fixPrompt(gaps) {
+  return `Şu tezler EKSİK ve bu haliyle uygulanmaz: ${gaps.join('; ')}.
+Dosyalara dön ve yalnız bu hisselerin tezini tamamla. Sayılar dosyada: kırılan seviye, kaç gün önce, hacim katı, endekse göre güç, ADX, kazanç/risk; satış ve faaliyet
+kârı değişimi, F/K. Henüz olmamış bir kırılımı ya da kendi hedefini kanıt diye yazma. Dosya tezi DESTEKLEMİYORSA o hisseyi yazma, zorlama.
+JSON şeması: {"theses": [{"symbol": "GARAN", "target": 176, "horizon_days": 90, "technical": "en az iki sayılı kanıt", "fundamentals": "en az iki sayılı kanıt", "story": "hikâye", "against": "en güçlü karşı kanıt", "target_math": "en az iki sayılı hesap", "exit_if": "tezi bozacak olay"}]}
+Metinleri Türkçe yaz.`;
 }
 
 function reflectPrompt(d) {
@@ -899,20 +907,40 @@ async function decide(b, ctx, st, kind, extra = {}) {
     Object.assign(files, await research(b, ctx, candidates.filter(s => !files[s]), prices));
     const readable = candidates.filter(s => files[s].file && files[s].tech);
     if (readable.length) try {
-      const second = await askAI(b, [...messages, { role: 'assistant', content: JSON.stringify(ai) }, { role: 'user', content: researchPrompt({ gaps: thesisGaps(ai), cash: data.cash, equity: data.equity, files: readable.map(s => fileText(s, files[s], held.has(s))).join('\n\n') }) }], 30000, 'high');
+      const talk = [...messages, { role: 'assistant', content: JSON.stringify(ai) }, { role: 'user', content: researchPrompt({ gaps: thesisGaps(ai), cash: data.cash, equity: data.equity, files: readable.map(s => fileText(s, files[s], held.has(s))).join('\n\n') }) }];
+      const second = await askAI(b, talk, 30000, 'high');
       // Levels and watchlist of the first answer stay unless the second one gives its own.
       ai = { ...ai, ...second.data, watchlist: list(second.data.watchlist).length ? second.data.watchlist : ai.watchlist, levels: [...list(second.data.levels), ...list(ai.levels)], adjust: [...list(second.data.adjust), ...list(ai.adjust)], strategy: ai.strategy };
       provider = second.provider; researched = true;
+      // One chance to complete missing evidence, with the files in front of it. Only the named shares' theses are taken; no new orders.
+      const open = [...list(ai.orders).filter(o => isBuy(o) && thesisGap(o)).map(o => `${sym(o.symbol)} (alım): ${thesisGap(o)}`), ...thesisGaps(ai).map(g => g.replace(':', ' (elinde):'))];
+      if (open.length) try {
+        const fix = (await askAI(b, [...talk, { role: 'assistant', content: JSON.stringify(second.data) }, { role: 'user', content: fixPrompt(open) }], 16000, 'medium')).data;
+        const fixes = list(fix.theses).filter(x => x && !thesisGap(x));
+        const part = x => Object.fromEntries(['technical', 'fundamentals', 'story', 'against', 'target_math', 'target', 'horizon_days', 'exit_if'].filter(k => x[k] !== undefined).map(k => [k, x[k]]));
+        ai.orders = list(ai.orders).map(o => { const x = isBuy(o) && thesisGap(o) && fixes.find(q => sym(q.symbol) === sym(o.symbol)); return x ? { ...o, ...part(x) } : o; });
+        for (const x of fixes) if (held.has(sym(x.symbol))) {
+          const own = ai.adjust.find(a => sym(a.symbol) === sym(x.symbol));
+          if (own) Object.assign(own, part(x)); else ai.adjust.push({ symbol: sym(x.symbol), ...part(x), reason: 'tez tamamlandı' });
+        }
+      } catch (e) { blocked.push('eksik tezler tamamlatılamadı (' + clean(e.message, 80) + ')'); }
     } catch (e) { blocked.push('araştırma kararı alınamadı (' + clean(e.message, 80) + ')'); }
     else blocked.push('hisse dosyaları alınamadı: ' + candidates.join(' '));
   }
   // Constitution: no buy without a file that was read and a thesis with a price and a date.
-  const orders = list(ai.orders).filter(o => {
+  const refused = [];
+  let orders = list(ai.orders).filter(o => {
     if (!isBuy(o)) return true;
     const s = sym(o.symbol), f = files[s];
     const missing = !researched || !f || !f.file || !f.tech ? 'araştırılmadı' : thesisGap(o) || (!(Number(o.target) > (prices[s] || Infinity)) ? 'hedefi geçersiz' : '');
-    if (missing) blocked.push(`${s}: ${missing}`);
+    if (missing) { blocked.push(`${s}: ${missing}`); refused.push(s); }
     return !missing;
+  });
+  // A sale made to pay for a refused buy is refused with it; otherwise the robot drifts into cash.
+  orders = orders.filter(o => {
+    const forShare = isBuy(o) ? '' : refused.find(r => sym(o.replaced_by) === r || new RegExp(`(^|[^A-Z0-9])${r}([^A-Z0-9]|$)`).test(String(o.reason || '').toUpperCase()));
+    if (forShare && forShare !== sym(o.symbol)) blocked.push(`${sym(o.symbol)} satışı: ${forShare} alımı içindi`);
+    return !forShare || forShare === sym(o.symbol);
   });
   const stamp = `${today} ${clock().hhmm}`;
   const label = { preopen: 'açılış seansı', session: 'seans içi', trigger: 'tetik: ' + clean(extra.trigger, 120), close: 'kapanış', night: 'akşam analizi · için ' + extra.forDay }[kind];
