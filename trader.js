@@ -376,6 +376,15 @@ function thesisLine(stamp, symbol, o, kind) {
   const until = new Date(Date.parse(isoDay() + 'T12:00:00Z') + days * 86400000).toISOString().slice(0, 10);
   return `${stamp} · ${kind} · ${symbol}${Number(o.target) > 0 ? ' · hedef ' + tl(Number(o.target)) + ' ₺' : ''} · vade ${until} · NEDEN: ${clean(o.thesis, 700)}${o.target_math ? ' · HESAP: ' + clean(o.target_math, 300) : ''}${o.exit_if ? ' · BOZULURSA: ' + clean(o.exit_if, 300) : ''}`;
 }
+// A thesis argues with figures: what is wrong with it, or '' when it is complete.
+const figures = t => (String(t || '').match(/\d+(?:[.,]\d+)?/g) || []).length;
+function thesisGap(o) {
+  if (String(o.thesis || '').trim().length < 60) return 'tezi yok';
+  if (figures(o.thesis) < 2) return 'tezinde sayı yok';
+  if (figures(o.target_math) < 2) return 'hedefin hesabı yok';
+  if (!(Number(o.horizon_days) > 0)) return 'vadesi yok';
+  return '';
+}
 // The buying thesis and its latest update, so a changing story is visible to the AI.
 function thesesOf(st, symbol, since) {
   const own = st.theses.filter(l => l.includes(` · ${symbol} · `) && l.slice(0, 10) >= since);
@@ -416,10 +425,15 @@ BİR HİSSEYE BAKARKEN SIRAYLA:
   değişim gerçek büyümedir; "gecmis_ceyrekler_mn" düzeltilmemiştir, onu yıllık enflasyonla karşılaştır.
 - DEĞERLEME: F/K, PD/DD ve FD/FAVÖK büyümeye göre ucuz mu, pahalı mı? F/K son 12 ayın kârıyladır, son çeyrek zarar yazdıysa yanıltır.
 - HİKÂYE VE KAP: yeni iş, sipariş, yatırım, ortaklık, geri alım, bedelsiz/bedelli, dava, tedbir, endeksten çıkış... Fiyata henüz yansımamış ne var?
+- AVUKAT DEĞİL HÂKİM OL: her hissede alma lehine en güçlü kanıtı da ALEYHİNE en güçlü kanıtı da bul. Elindekini savunma; "elimde olmasa bugün bu fiyattan
+  alır mıydım?" diye sor. Cevap hayırsa ve daha iyisi varsa sat.
 - Teknik ile temel çelişiyorsa bunu açıkça yaz. Kısa vadeli işlemde teknik, uzun vadeli yatırımda bilanço ve hikâye ağır basar.
 
 HER ALIMIN BİR YATIRIM TEZİ OLUR: "Bunu şu nedenle alıyorum, şu tarihe kadar şu fiyata gitmesini bekliyorum, şu olursa yanılmışım demektir."
 - horizon_days: beklediğin süre (3 gün de olur, 90 gün de, 365 gün de). target: o sürede beklediğin satış fiyatı; robot bu fiyatta satar.
+- thesis ve target_math SAYI içermek zorunda; "güçlü büyüme", "analist hedefi" gibi genel sözler tez değildir ve robot böyle alımı uygulamaz.
+  İyi örnek: "Satış yılbaşından beri %33, faaliyet kârı %31 arttı; net zarar kur kaynaklı. Fiyat 55 günlük zirve 118'i 1,9 kat hacimle kırdı,
+  3 ayda endeksten %12 güçlü." / "Yıllık kâr 9,1 ₺ x F/K 14 = 127; formasyon hedefi 131."
 - target_math: hedefe nasıl ulaştığının HESABI. Kısa vadede direnç, formasyon hedefi ya da ölçülü hareket; uzun vadede beklenen kâr x makul F/K
   gibi. Hedef 2 kat da olabilir 20 kat da, ama rakamlar taşımalı: hedefteki F/K ve piyasa değeri makul mü, yaz.
 - exit_if: tezi bozacak somut olay (bir fiyat, bir bilanço kalemi, bir haber).
@@ -522,7 +536,7 @@ JSON şeması:
  "levels": [{"symbol": "ALARK", "support": [98.5, 95], "resistance": [104, 110]}],
  "strategy": "yalnızca strateji defterin yoksa: ilk stratejin (kurallar, risk, ne zaman alır/satarsın), en fazla 1500 karakter"}
 BU ADIMDA ALIM YAZMA: almayı ya da eklemeyi düşündüğün hisseleri "research" listesine yaz (en fazla ${RESEARCH_MAX}); dosyaları gelince karar vereceksin.
-Almayı düşünmüyorsan (nakit yoksa, elindekiler iyiyse) research boş kalsın. Tablodaki farklı gruplara bak: yalnız en çok yükselenlere değil,
+${d.mustResearch ? 'BU KARARDA EN AZ 3 YENİ ADAY ARAŞTIR (elinde olmayan). Nakit azsa da araştır: elindeki en zayıf hisseden belirgin biçimde iyisi varsa onu satıp geçebilirsin; araştırmak almak zorunda olmak değildir.' : 'Yeni aday yoksa research boş kalsın.'} Tablodaki farklı gruplara bak: yalnız en çok yükselenlere değil,
 hacimle kırılım yapanlara ve ucuz kalıp kârı büyüyenlere de.
 sell_pct pozisyonun yüzdesidir (100 = tamamı). adjust'ta target 0 = hedef yok; tez yazmak ya da güncellemek için aynı satıra thesis, horizon_days,
 target_math ve exit_if ekle (yalnız yeni bilgi varsa).
@@ -533,7 +547,8 @@ levels: takip ettiğin ve elindeki hisseler için grafiğe çizilecek destek/dir
 
 function researchPrompt(d) {
   return `ARAŞTIRMA DOSYALARI. Her birini teknik → bilanço → değerleme → hikâye sırasıyla incele, birbirleriyle ve elindekilerle karşılaştır, sonra SON kararını ver.
-Beğenmediğini alma; hiçbirini almamak serbest. Kullanılabilir nakit ${tl(d.cash)} ₺ (özsermayenin %${r1(d.cash / (d.equity || 1) * 100)}'i); önce satış yaparsan parası da kullanılır.
+Beğenmediğini alma; hiçbirini almamak serbest. Her aday için kendine sor: elimdeki EN ZAYIF hisseden belirgin biçimde iyi mi? İyiyse o hisseyi satıp geçebilirsin
+(gidiş-dönüş komisyon %${COMMISSION * 200}); değilse geç. Kullanılabilir nakit ${tl(d.cash)} ₺ (özsermayenin %${r1(d.cash / (d.equity || 1) * 100)}'i); önce satış yaparsan parası da kullanılır.
 
 ${d.files}
 
@@ -841,8 +856,10 @@ async function decide(b, ctx, st, kind, extra = {}) {
   let comments = 0;
   const recent = st.journal.lines.filter(l => !/ · İZLEME · /.test(l) && (!/ · KARAR · /.test(l) || ++comments <= 2)).slice(0, 35);
   const files = await research(b, ctx, [...held], prices);
+  // Looking around is part of the job even when fully invested: the day's first review and the evening analysis must research.
+  const mustResearch = kind === 'night' || (kind === 'session' && !st.entries.some(e => e.kind === 'decision' && e.day === today && /· seans içi ·/.test(e.line)));
   const data = {
-    files: [...held].map(s => fileText(s, files[s], true)).join('\n'),
+    mustResearch, files: [...held].map(s => fileText(s, files[s], true)).join('\n'),
     now: `${today} ${clock().hhmm}`, strategy: st.strategy, cash: st.pf.cash.value, equity: equityOf(st, prices), goal: goalText(st, equityOf(st, prices)),
     buysToday: st.entries.filter(e => e.kind === 'trade' && e.side === 'AL' && e.day === today).length,
     positions, recent, index: index.view, dataNote, sales: afterSales(st, prices), watch: watchNow,
@@ -852,7 +869,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
     trigger: extra.trigger || '', forDay: extra.forDay || '',
   };
   const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: decisionPrompt(kind, data) }];
-  const first = await askAI(b, messages, 9000, 'medium');
+  const first = await askAI(b, messages, 12000, 'high');
   let ai = first.data, provider = first.provider;
   const sym = x => String(x || '').toUpperCase().replace(/^BIST:/, '');
   const isBuy = o => String(o.side || '').toUpperCase() === 'BUY';
@@ -875,7 +892,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
   const orders = list(ai.orders).filter(o => {
     if (!isBuy(o)) return true;
     const s = sym(o.symbol), f = files[s];
-    const missing = !researched || !f || !f.file || !f.tech ? 'araştırılmadı' : String(o.thesis || '').trim().length < 40 ? 'tezi yok' : !(Number(o.horizon_days) > 0) ? 'vadesi yok' : !(Number(o.target) > (prices[s] || Infinity)) ? 'hedefi geçersiz' : '';
+    const missing = !researched || !f || !f.file || !f.tech ? 'araştırılmadı' : thesisGap(o) || (!(Number(o.target) > (prices[s] || Infinity)) ? 'hedefi geçersiz' : '');
     if (missing) blocked.push(`${s}: ${missing}`);
     return !missing;
   });
@@ -892,8 +909,9 @@ async function decide(b, ctx, st, kind, extra = {}) {
   for (const a of list(ai.adjust).slice(0, LIMITS.positions * 2)) {
     const p = positions.find(x => x.symbol === sym(a.symbol));
     if (!p || adjusted.has(p.symbol)) continue;
+    if (!a.stop && !a.thesis && a.target === undefined) continue;
     adjusted.add(p.symbol);
-    if (String(a.thesis || '').trim().length >= 40 && Number(a.horizon_days) > 0) theses.push(thesisLine(stamp, p.symbol, { ...a, target: Number(a.target) > 0 ? a.target : p.target }, p.thesis ? 'GÜNCELLEME' : 'TEZ'));
+    if (!thesisGap(a)) theses.push(thesisLine(stamp, p.symbol, { ...a, target: Number(a.target) > 0 ? a.target : p.target }, p.thesis ? 'GÜNCELLEME' : 'TEZ'));
     const price = prices[p.symbol] || Infinity, asked = Number(a.stop) || 0;
     // Constitution: a stop never moves down. Unchanged levels are not written again.
     const stop = asked > 0 && asked < price ? Math.max(asked, p.stop || 0) : p.stop || 0;
@@ -1123,5 +1141,5 @@ async function tick(b, ctx) {
 
 module.exports = {
   traderStep: { name: 'Sanal trader (yapay zekâ)', run: tick },
-  traderTick: tick, analyse, parseJournal, phase, decide, execute, positionView, marketTable, fileText, thesisLine, SYSTEM,
+  traderTick: tick, analyse, parseJournal, phase, decide, execute, positionView, marketTable, fileText, thesisLine, thesisGap, SYSTEM,
 };
