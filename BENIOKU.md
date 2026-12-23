@@ -33,21 +33,19 @@ Hesap gerçek bir üye gibi veri biriktirir. Her adım sitede ne olduğuna bakar
 
 ### Sanal trader (`trader.js`)
 
-Robot, ayrı bir "Robot yatırım hesabı" (1.000.000 ₺ sanal sermaye, aylık hedef +%10) ile BIST 100 hisselerinde gerçek bir trader gibi
-alım-satım yapar. **Kararları yapay zekâ verir:** robot verileri toplar (BIST 100 + XU100, getiriler, SMA, RSI, MACD,
-ATR, 52 hafta konumu, hacim; portföy ve geçmiş işlemler), sitenin yalnızca robota açık `api_robot_trader_ai.php` uç
+Robot, ayrı bir "Robot yatırım hesabı" (1.000.000 ₺ sanal sermaye, aylık hedef +%10) ile en çok işlem gören 300 BIST hissesinde gerçek bir trader gibi
+alım-satım yapar. **Kararları yapay zekâ verir:** robot verileri toplar (`api_robot_trader_market.php`: getiriler, SMA, RSI,
+oynaklık, 52 hafta konumu, hacim, F/K; XU100; portföy ve geçmiş işlemler), sitenin yalnızca robota açık `api_robot_trader_ai.php` uç
 noktası üzerinden Gemini'ye sorar; Gemini yanıt vermezse veya bozuk yanıt verirse Groq devreye girer.
 
-- **Ritim:** seans boyunca ~45 dakikada bir yapay zekâ kararı (emir hemen gerçekleşir), 5 dakikada bir stop/hedef
+- **Amaç (2026-12-23):** iyi hisseyi bulup alış nedeni sürdükçe taşımak; bir gün de olabilir aylar da. Hisse, tutar, süre
+  ve satış kararı yapay zekânındır, tek hisseye bütün parayı koyabilir ya da nakitte bekleyebilir.
+- **Ritim:** seansta ~2 saatte bir yapay zekâ kararı (emir hemen gerçekleşir), 5 dakikada bir stop/hedef
   kontrolü, ~17:35 kapanış kararı. Akşam analizi ertesi açılış için emir (EMİR) verir.
-- **Hedef kritiktir (2026-12-16):** hedefin gerisindeyken olağan durum %70–100 yatırımda olmaktır. Nakit %40'ın
-  üstündeyken alım yapmazsa yapay zekâya bir kez daha sorulur. Kazanan, yalnız endeks zayıf diye satılmaz.
-- **Güncel veri:** karardan önce süresi geçmiş günlük mumlar tek tek yenilenir (100 hisse ~1 dk); verisi eski kalan
-  hisse alınamaz. Admin özetinde "veri 100/100 güncel" yazar.
 - **İşlemsiz deneme:** `ROBOT_TRADER_DENEME=1` ile not, işlem ve grafik kaydı yapılmaz, yalnızca konsola yazılır.
 - **Haftalık:** cuma akşamı / hafta sonu kendi sonuçlarına bakar, "Strateji defteri (robot)" notunu yeniden yazar.
-- **Değişmeyen sınırlar:** yalnız nakit (kaldıraç/açığa satış yok), en fazla 10 pozisyon, kararda en fazla 4 emir,
-  günde en fazla 20 alım, her alımda stop ve hedef, her işlemde %0,2 komisyon. Aşan emirler deftere not düşülür.
+- **Anayasa:** yalnız nakit; alım yalnız en çok işlem gören 300 hisseden; özsermayenin %5'inden küçük alım yok; stop
+  aşağı inmez; defter okunamazsa işlem yapılmaz. Hedef fiyat isteğe bağlıdır. En fazla 10 pozisyon, işlemde %0,2 komisyon.
 - Defter: "Trader defteri (robot)" notu (her işlem ve gerekçesi). Uç noktada günlük 80 çağrı sınırı vardır.
 - **Piyasalar sayfası:** yapay zekânın takip ettiği hisseler "Trader takip (robot)" izleme listesinde; destek (yeşil) ve
   direnç (kırmızı) çizgilerini ve her pozisyon için giriş/hedef/stop kutusunu grafiğe çizer. Robot yalnızca kendi
@@ -68,7 +66,7 @@ izlemesi atlanır.
 
 | Ne zaman | Mod | Tarayıcı |
 |---|---|---|
-| Hafta içi 10:05–13:55 | Canlı izleme, öğleden önce (sanal trader: akşam emirleri açılışta, ~45 dk'da bir yapay zekâ kararı, 5 dk'da bir stop/hedef) | Firefox |
+| Hafta içi 10:05–13:55 | Canlı izleme, öğleden önce (sanal trader: akşam emirleri açılışta, ~2 saatte bir yapay zekâ kararı, 5 dk'da bir stop/hedef) | Firefox |
 | Hafta içi 14:00–kapanış | Canlı izleme, öğleden sonra (aynı trader akışı + ~17:35 kapanış kararı) | Firefox |
 | Hafta içi 09:00 | Kapalı piyasa turu | Firefox + Edge |
 | Hafta sonu 11:00, 17:00 | Kapalı piyasa turu | Firefox + Edge |
