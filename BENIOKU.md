@@ -49,6 +49,8 @@ noktası üzerinden Gemini'ye sorar; Gemini yanıt vermezse veya bozuk yanıt ve
   açıklamaları (`api_robot_trader_research.php`). Son karar dosyalar okunduktan sonra verilir. Dosyasız ya da tezsiz alım yapılmaz.
 - **Yatırım tezi:** her alımın nedeni, hedef fiyatı, vadesi, hedef hesabı ve tezi bozacak olay "Yatırım tezleri (robot)" notuna
   yazılır, sonraki kararlarda karşısına çıkar. Tez güçlenirse eldeki hisseye ekleme yapılabilir.
+- **Satış şartı:** vadesi dolmamış hisse, alıştan sonra o hissede neyin değiştiği yeni bir sayıyla yazılmadan satılmaz; ona bağlı alım da
+  yapılmaz (`saleGap`). Stop ve hedef satışları bu şarta bağlı değildir. Geçerli değişiklik deftere "DEĞİŞEN" satırıyla yazılır.
 - **Çizimler:** incelenen her hissenin destek/direnç bölgeleri, trend çizgileri ve formasyonu Piyasalar grafiğine çizilir ve saklanır;
   yalnız yeniden incelenen hissenin eski analizi yenilenir (en çok 400 çizim).
 - **Anayasa:** yalnız nakit; alım yalnız en çok işlem gören 300 hisseden; özsermayenin %5'inden küçük alım yok; stop
