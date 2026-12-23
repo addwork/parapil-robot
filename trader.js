@@ -563,12 +563,16 @@ Beğenmediğini alma; hiçbirini almamak serbest. Her aday için kendine sor: el
 
 ${d.files}
 
-JSON şeması (ilk yanıtının yerine geçer):
+${(d.gaps || []).length ? `ELİNDEKİLERİN EKSİK TEZLERİ: ${d.gaps.join('; ')}. Her birini adjust içinde bütün bölümleriyle YENİDEN yaz ya da sat. target_math en az iki sayılı bir hesap olsun
+(örnek: "hisse başı kâr 22,5 ₺ x F/K 7,7 = 173"); yalnız analist hedefini yazmak hesap değildir.
+
+` : ''}JSON şeması (ilk yanıtının yerine geçer):
 {"market_view": "piyasa hakkında 1-2 cümle",
  "research_notes": [{"symbol": "ASELS", "verdict": "al | izle | geç", "note": "teknik ve temelden EN önemli neden, sayıyla, tek cümle"}],
  "orders": [{"symbol": "ASELS", "side": "BUY", "budget_pct": 30, "stop": 298.1, "target": 450, "horizon_days": 90, "technical": "sayılarla teknik kanıt", "fundamentals": "sayılarla bilanço ve değerleme kanıtı", "story": "hikâye", "against": "alıma karşı en güçlü kanıt", "target_math": "hedefin hesabı", "exit_if": "tezi bozacak olay", "reason": "tek cümle özet"},
             {"symbol": "THYAO", "side": "SELL", "sell_pct": 100, "reason": "kısa gerekçe"}],
- "adjust": [], "watchlist": ["ALARK"], "levels": []}
+ "adjust": [{"symbol": "TOASO", "stop": 280, "target": 350, "horizon_days": 90, "technical": "…", "fundamentals": "…", "story": "…", "against": "…", "target_math": "…", "exit_if": "…", "reason": "…"}],
+ "watchlist": ["ALARK"], "levels": []}
 budget_pct bu alımda harcanacak tutarın özsermayeye oranıdır (100'e kadar). Elindeki bir hisseye BUY yazarsan ekleme olur. research_notes'a dosyası açılan HER hisseyi yaz.`;
 }
 
@@ -885,6 +889,9 @@ async function decide(b, ctx, st, kind, extra = {}) {
   const sym = x => String(x || '').toUpperCase().replace(/^BIST:/, '');
   const isBuy = o => String(o.side || '').toUpperCase() === 'BUY';
   const list = x => Array.isArray(x) ? x : [], blocked = [];
+  // Holdings whose thesis is still missing or was written without evidence: said back to the AI, never dropped silently.
+  const thesisGaps = answer => positions.filter(p => !p.thesis && !list(answer.orders).some(o => sym(o.symbol) === p.symbol && !isBuy(o) && Number(o.sell_pct || 100) >= 100))
+    .map(p => { const own = list(answer.adjust).filter(a => sym(a.symbol) === p.symbol); return own.some(a => !thesisGap(a)) ? null : `${p.symbol}: ${own.length ? thesisGap(own[0]) : 'tez yazılmamış'}`; }).filter(Boolean);
   // Step 2: open the candidates' files, then ask for the final decision.
   const candidates = [...new Set([...list(ai.research), ...list(ai.orders).filter(isBuy).map(o => o.symbol)].map(sym))].filter(s => st.tradable.has(s) && prices[s] > 0).slice(0, RESEARCH_MAX);
   let researched = false;
@@ -892,7 +899,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
     Object.assign(files, await research(b, ctx, candidates.filter(s => !files[s]), prices));
     const readable = candidates.filter(s => files[s].file && files[s].tech);
     if (readable.length) try {
-      const second = await askAI(b, [...messages, { role: 'assistant', content: JSON.stringify(ai) }, { role: 'user', content: researchPrompt({ cash: data.cash, equity: data.equity, files: readable.map(s => fileText(s, files[s], held.has(s))).join('\n\n') }) }], 30000, 'high');
+      const second = await askAI(b, [...messages, { role: 'assistant', content: JSON.stringify(ai) }, { role: 'user', content: researchPrompt({ gaps: thesisGaps(ai), cash: data.cash, equity: data.equity, files: readable.map(s => fileText(s, files[s], held.has(s))).join('\n\n') }) }], 30000, 'high');
       // Levels and watchlist of the first answer stay unless the second one gives its own.
       ai = { ...ai, ...second.data, watchlist: list(second.data.watchlist).length ? second.data.watchlist : ai.watchlist, levels: [...list(second.data.levels), ...list(ai.levels)], adjust: [...list(second.data.adjust), ...list(ai.adjust)], strategy: ai.strategy };
       provider = second.provider; researched = true;
@@ -915,6 +922,8 @@ async function decide(b, ctx, st, kind, extra = {}) {
     st.strategy = String(ai.strategy);
   }
   for (const n of list(ai.research_notes).slice(0, RESEARCH_MAX).reverse()) if (n && files[sym(n.symbol)]) head.unshift(`${stamp} · ARAŞTIRMA · ${sym(n.symbol)} · ${clean(n.verdict, 12)} · ${clean(n.note, 260)}`);
+  const gaps = thesisGaps(ai);
+  if (gaps.length) head.unshift(`${stamp} · NOT · eldekilerin eksik tezi: ${gaps.join('; ')}`);
   if (blocked.length) head.unshift(`${stamp} · NOT · uygulanmayan emirler: ${blocked.join('; ')}`);
   const theses = [], adjusted = new Set(), peOf = x => { const m = st.market.find(q => q.symbol === x); return m ? { pe: m.pe, price: prices[x] || m.price } : null; };
   for (const a of list(ai.adjust).slice(0, LIMITS.positions * 2)) {
@@ -922,7 +931,8 @@ async function decide(b, ctx, st, kind, extra = {}) {
     if (!p || adjusted.has(p.symbol)) continue;
     if (!a.stop && !a.technical && a.target === undefined) continue;
     adjusted.add(p.symbol);
-    if (!thesisGap(a)) theses.push(thesisLine(stamp, p.symbol, { ...a, target: Number(a.target) > 0 ? a.target : p.target }, p.thesis ? 'GÜNCELLEME' : 'TEZ', peOf(p.symbol)));
+    const full = list(ai.adjust).find(x => sym(x.symbol) === p.symbol && !thesisGap(x));
+    if (full) theses.push(thesisLine(stamp, p.symbol, { ...full, target: Number(full.target) > 0 ? full.target : p.target }, p.thesis ? 'GÜNCELLEME' : 'TEZ', peOf(p.symbol)));
     const price = prices[p.symbol] || Infinity, asked = Number(a.stop) || 0;
     // Constitution: a stop never moves down. Unchanged levels are not written again.
     const stop = asked > 0 && asked < price ? Math.max(asked, p.stop || 0) : p.stop || 0;
