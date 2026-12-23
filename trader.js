@@ -400,6 +400,8 @@ function thesesOf(st, symbol, since) {
 async function askAI(b, messages, maxTokens = 3000, effort = '') {
   const body = JSON.stringify({ messages, max_tokens: maxTokens, ...(effort ? { effort } : {}) });
   const res = await b.eval(`fetch('api_robot_trader_ai.php', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Robot-Trader': '1' }, body: ${JSON.stringify(body)} }).then(async r => ({ status: r.status, body: await r.json().catch(() => null) })).catch(e => ({ status: 0, body: { error: String(e) } }))`, 170000);
+  // Long thinking can hit the length or time limit: ask once more with less of it.
+  if ((res.status === 502 || res.status === 0) && effort === 'high') return askAI(b, messages, maxTokens, 'medium');
   if (res.status !== 200 || !res.body || !res.body.success) throw new Error('Yapay zekâ yanıt vermedi: ' + (res.body?.error || 'HTTP ' + res.status));
   let parsed;
   try { parsed = JSON.parse(res.body.content); } catch (e) { throw new Error('Yapay zekâ geçersiz JSON döndürdü'); }
@@ -869,7 +871,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
     trigger: extra.trigger || '', forDay: extra.forDay || '',
   };
   const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: decisionPrompt(kind, data) }];
-  const first = await askAI(b, messages, 12000, 'high');
+  const first = await askAI(b, messages, 30000, 'high');
   let ai = first.data, provider = first.provider;
   const sym = x => String(x || '').toUpperCase().replace(/^BIST:/, '');
   const isBuy = o => String(o.side || '').toUpperCase() === 'BUY';
@@ -881,7 +883,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
     Object.assign(files, await research(b, ctx, candidates.filter(s => !files[s]), prices));
     const readable = candidates.filter(s => files[s].file && files[s].tech);
     if (readable.length) try {
-      const second = await askAI(b, [...messages, { role: 'assistant', content: JSON.stringify(ai) }, { role: 'user', content: researchPrompt({ cash: data.cash, equity: data.equity, files: readable.map(s => fileText(s, files[s], held.has(s))).join('\n\n') }) }], 16000, 'high');
+      const second = await askAI(b, [...messages, { role: 'assistant', content: JSON.stringify(ai) }, { role: 'user', content: researchPrompt({ cash: data.cash, equity: data.equity, files: readable.map(s => fileText(s, files[s], held.has(s))).join('\n\n') }) }], 30000, 'high');
       // Levels and watchlist of the first answer stay unless the second one gives its own.
       ai = { ...ai, ...second.data, watchlist: list(second.data.watchlist).length ? second.data.watchlist : ai.watchlist, levels: [...list(second.data.levels), ...list(ai.levels)], adjust: [...list(second.data.adjust), ...list(ai.adjust)], strategy: ai.strategy };
       provider = second.provider; researched = true;
