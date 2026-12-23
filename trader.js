@@ -956,7 +956,8 @@ async function decide(b, ctx, st, kind, extra = {}) {
   const theses = [], adjusted = new Set(), peOf = x => { const m = st.market.find(q => q.symbol === x); return m ? { pe: m.pe, price: prices[x] || m.price } : null; };
   for (const a of list(ai.adjust).slice(0, LIMITS.positions * 2)) {
     const p = positions.find(x => x.symbol === sym(a.symbol));
-    if (!p || adjusted.has(p.symbol)) continue;
+    // A share sold in full in this same decision needs no thesis or new levels.
+    if (!p || adjusted.has(p.symbol) || orders.some(o => !isBuy(o) && sym(o.symbol) === p.symbol && Number(o.sell_pct || 100) >= 100)) continue;
     if (!a.stop && !a.technical && a.target === undefined) continue;
     adjusted.add(p.symbol);
     const full = list(ai.adjust).find(x => sym(x.symbol) === p.symbol && !thesisGap(x));
