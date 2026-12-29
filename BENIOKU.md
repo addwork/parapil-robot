@@ -46,6 +46,12 @@ noktası üzerinden Gemini'ye sorar; Gemini yanıt vermezse veya bozuk yanıt ve
 - **Haftalık:** cuma akşamı / hafta sonu kendi sonuçlarına bakar, "Strateji defteri (robot)" notunu yeniden yazar.
 - **Ana amaç (2026-12-29):** yükseliş başlamadan hisseyi bulmak. Hisseyi hangi işarete göre seçeceğini yapay zekâ belirler; robot ön eleme yapmaz,
   300 hissenin tamamını gönderir.
+- **Alım felsefesi (sabir-v9, 2026-12-29):** sağlam şirketin sıkışmış, henüz yükselmemiş hissesini al, hedefe kadar bekle; süre önemli değil. Trader 2026-12-29
+  17:56'da sıfır hisseyle yeniden başlatıldı; `FRESH_FROM` öncesindeki emir ve kayıtlar yeni sürümde kullanılmaz.
+- **Alım günlüğü (robot) notu:** her alımın kararı, hedefi, bekleme süresi, neden batmayacağı, resmî bilanço rakamları, baktığı araçlar ve
+  değerlendirip almadığı hisseler; satışlar da buraya düşer.
+- **Felaket freni:** stop fiyata en az %8, oynak hissede 3 ATR (en çok %15) uzak olur; daha yakını robot açar, yakına yükseltme uygulanmaz.
+- **Aday listesi:** beğenip almadığı hisseler deftere "ADAY" satırıyla yazılır, sonraki kararda önce onlara bakar.
 - **Araştırma (`araclar.js`):** yapay zekâ kararından önce en çok 5 adımda sitenin araçlarını kullanır: kendi taraması (`tara`), hisse dosyası
   (`incele`: teknik analiz `teknik.js`, KAP raporu, değerleme, haberler), mumlar (`grafik`, 15 dakikadan aylığa), Piyasalar'ın 49 göstergesi
   (`gosterge`), kurum hareketleri (`kurumlar`, `kurum_tarama`: `api_robot_trader_tool.php`) ve `adil_deger`. Günün ilk kararında ve akşam analizinde
