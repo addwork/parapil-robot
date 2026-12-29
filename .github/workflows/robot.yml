@@ -5,9 +5,9 @@
 # Başlatma: Parapil sunucusundaki cron_robot görevi (5 dakikada bir) takvime göre workflow_dispatch çağırır.
 # GitHub'ın kendi zamanlayıcısı (schedule) bu depoda hiç tetiklenmediği için kullanılmıyor (2026-12-02).
 # Takvim (İstanbul saati) sitede, includes/robot_dispatch.php içinde:
-#   Hafta içi 10:05–13:55 ve 14:00–kapanış  Canlı izleme · Firefox (sanal trader seans boyunca işlem yapar:
-#                          akşam emirleri açılışta, ~45 dakikada bir yapay zekâ kararı, 5 dakikada bir stop/hedef)
-#   Hafta içi 09:00        Kapalı piyasa turu · Firefox + Edge
+#   Hafta içi 09:45–13:55 ve 14:00–kapanış  Canlı izleme · Firefox (sanal trader seans boyunca işlem yapar:
+#                          akşam emirleri açılış fiyatından, ~2 saatte bir yapay zekâ kararı, 5 dakikada bir stop/hedef)
+#   Hafta içi 09:00        Kapalı piyasa turu · Firefox + Edge (trader açılıştan önce emirlerini gözden geçirir)
 #   Hafta sonu 11:00, 17:00  Kapalı piyasa turu · Firefox + Edge
 #   Gece çalışmaz; trader akşam analizini öğleden sonraki izlemenin sonunda (18:15 sonrası) yapar.
 name: Parapil robotu

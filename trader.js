@@ -45,6 +45,7 @@ const THESIS_TITLE = 'Yatırım tezleri (robot)';
 const TABLE_ROWS = 300;             // shares printed in the prompt; the AI's own scans reach all of them
 const RESEARCH_MAX = 5;             // files opened per step
 const TOOL_ROUNDS = 5;              // steps the AI may take with the site's tools before its final decision
+const NIGHT_ROUNDS = 8;             // the market is closed, there is time to look further
 const TOOLS_PER_ROUND = 8;
 const COMMISSION = 0.002;          // per side, like a retail broker: buys cost +0,2%, sells pay −0,2%
 const MONTHLY_TARGET_PCT = 10;     // the month's goal on month-start equity
@@ -60,7 +61,7 @@ const SESSION_REVIEW_MIN = 120;          // AI review interval during the sessio
 const STRATEGY_VERSION = 'ozgur-v10';
 // 2026-12-29 17:56: the user had everything sold and the trader starts again from cash. Orders, comments and scores from before
 // this moment belong to the old strategy (its last run that evening still wrote orders) and are neither filled nor shown to the AI.
-const FRESH_FROM = '2026-12-30 08:00';
+const FRESH_FROM = '2026-12-29 18:20';
 const isFresh = line => String(line).slice(0, 16) >= FRESH_FROM;
 const DIARY_TITLE = 'Alım günlüğü (robot)';
 // ROBOT_TRADER_DENEME=1: full dry run – reads and asks the AI, but writes no note, trade or chart.
@@ -175,13 +176,15 @@ function parseJournal(lines) {
   const out = [];
   for (const line of lines) {
     let m = line.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) · EMİR · (AL|SAT) · ([A-Z0-9]+) · %([\d.,]+)/);
-    if (m) { out.push({ day: m[1], time: m[2], kind: 'order', side: m[3], symbol: m[4], pct: parseTl(m[5]), stop: num(line, 'stop'), target: num(line, 'hedef'), forDay: (line.match(/· için (\d{4}-\d{2}-\d{2})/) || [])[1] || m[1], line }); continue; }
+    if (m) { out.push({ day: m[1], time: m[2], kind: 'order', side: m[3], symbol: m[4], pct: parseTl(m[5]), stop: num(line, 'stop'), target: num(line, 'hedef'), limit: num(line, 'en fazla') || 0, forDay: (line.match(/· için (\d{4}-\d{2}-\d{2})/) || [])[1] || m[1], line }); continue; }
     m = line.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) · (AL|SAT) · ([A-Z0-9]+) · ([\d.]+) lot · ([\d.,]+) ₺/);
     if (m) {
       const k = line.match(/K\/Z ([+-])([\d.,]+) ₺/);
       out.push({ day: m[1], time: m[2], kind: 'trade', side: m[3], symbol: m[4], lots: Number(m[5]), price: parseTl(m[6]), stop: num(line, 'stop'), target: num(line, 'hedef'), pnl: k ? parseTl(k[2]) * (k[1] === '-' ? -1 : 1) : null, line });
       continue;
     }
+    m = line.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) · EMİR İPTAL · ([A-Z0-9]+)/);
+    if (m) { out.push({ day: m[1], time: m[2], kind: 'cancel', symbol: m[3], line }); continue; }
     m = line.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) · AYAR · ([A-Z0-9]+)/);
     if (m) { out.push({ day: m[1], time: m[2], kind: 'adjust', symbol: m[3], stop: num(line, 'stop'), target: num(line, 'hedef'), line }); continue; }
     m = line.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) · NOT · /);
@@ -500,7 +503,7 @@ BİLGİ (kural değil, kararında kullan) — 6 yıllık BIST verisinde basit de
   %23, 5 kat %3, 10 kat %0,6, 20 kat %0,1. 1 yılda %30'dan çok düşen %11. Büyük hedef koyabilirsin ama kanıtı da o kadar büyük olmalı.
 
 Seans içinde yaklaşık ${SESSION_REVIEW_MIN / 60} saatte bir, kapanışa yakın ve akşam sana sorulur. Seans içi emirlerin şimdiki fiyattan,
-akşam emirlerin ertesi açılışta gerçekleşir. Stop ve hedeflerini robot her 5 dakikada bir uygular. Stratejini kendi strateji
+akşam emirlerin ertesi açılışta gerçekleşir; sabah açılıştan önce gece çıkan haberlere göre bir kez daha bakarsın. Stop ve hedeflerini robot her 5 dakikada bir uygular. Stratejini kendi strateji
 defterine yazar, sonuçlarına göre geliştirirsin.
 
 ALIM-SATIM SINIRIN YOK: hangi hisse, kaç hisse, ne kadar para, ne zaman ve nasıl satılacağı tümüyle senin kararın. Robotun uyguladığı yalnızca şunlar:
@@ -515,14 +518,16 @@ Yalnızca verilen sayıları kullan; veri uydurma. Yanıtın tek bir JSON nesnes
 const FINAL = `B) SON KARAR:
 {"market_view": "piyasa hakkında 1-2 cümle",
  "research_notes": [{"symbol": "ASELS", "verdict": "al | izle | geç", "note": "EN önemli neden, sayıyla, tek cümle"}],
- "orders": [{"symbol": "ASELS", "side": "BUY", "budget_pct": 30, "stop": 0, "target": 450, "horizon_days": 90, "technical": "sayılarla teknik kanıt", "fundamentals": "sayılarla bilanço ve değerleme kanıtı", "story": "hikâye", "timing": "neden yakında yükselecek: işaretler, tetik ve şimdiye kadar ne kadar yükseldiği, sayıyla", "solid": "neden batmaz, sayıyla", "kap": "KAP kontrolün: sorun var mı, tarihiyle", "plan": "alım notun, birinci ağızdan 2-4 cümle", "against": "alıma karşı en güçlü kanıt", "target_math": "hedefin hesabı", "exit_if": "tezi bozacak olay", "reason": "tek cümle özet"},
+ "orders": [{"symbol": "ASELS", "side": "BUY", "budget_pct": 30, "limit": 402.5, "stop": 0, "target": 450, "horizon_days": 90, "technical": "sayılarla teknik kanıt", "fundamentals": "sayılarla bilanço ve değerleme kanıtı", "story": "hikâye", "timing": "neden yakında yükselecek: işaretler, tetik ve şimdiye kadar ne kadar yükseldiği, sayıyla", "solid": "neden batmaz, sayıyla", "kap": "KAP kontrolün: sorun var mı, tarihiyle", "plan": "alım notun, birinci ağızdan 2-4 cümle", "against": "alıma karşı en güçlü kanıt", "target_math": "hedefin hesabı", "exit_if": "tezi bozacak olay", "reason": "tek cümle özet"},
             {"symbol": "THYAO", "side": "SELL", "sell_pct": 100, "replaced_by": "yerine alacağın hisse, yoksa boş", "changed_before": "tezini yazarkenki durum, sayıyla", "changed_now": "bugün değişen durum, yeni sayıyla", "reason": "kısa gerekçe"}],
  "adjust": [{"symbol": "TOASO", "stop": 280, "target": 350, "horizon_days": 90, "technical": "…", "fundamentals": "…", "story": "…", "timing": "…", "solid": "…", "kap": "…", "plan": "…", "against": "…", "target_math": "…", "exit_if": "…", "reason": "…"}],
+ "cancel": [{"symbol": "SAHOL", "reason": "bekleyen emirden neden vazgeçtin"}],
  "candidates": [{"symbol": "TAVHL", "why": "neden beğendim, sayıyla", "trigger": "ne olursa alırım"}],
  "watchlist": ["ALARK", "TAVHL"],
  "levels": [{"symbol": "ALARK", "support": [98.5, 95], "resistance": [104, 110]}],
  "strategy": "yalnızca strateji defterin yoksa: ilk stratejin (kurallar, risk, ne zaman alır/satarsın), en fazla 1500 karakter"}`;
-const FINAL_RULES = `budget_pct özsermayenin yüzdesidir (100'e kadar), sell_pct pozisyonun yüzdesi (100 = tamamı). Elindeki hisseye BUY yazarsan ekleme olur. adjust'ta target 0 = hedef yok, stop 0 = stop yok; tez
+const FINAL_RULES = `limit: bu hisseye ödeyeceğin EN YÜKSEK fiyat (0 = fiyat ne olursa olsun al). Açılış ya da gün içindeki fiyat limitin üstündeyse emir o gün boyunca bekler, fiyat limite inerse alınır; inmezse gün sonunda düşer.
+budget_pct özsermayenin yüzdesidir (100'e kadar), sell_pct pozisyonun yüzdesi (100 = tamamı). Elindeki hisseye BUY yazarsan ekleme olur. adjust'ta target 0 = hedef yok, stop 0 = stop yok; tez
 bölümlerini yalnız tez yazacak ya da yeni bilgiyle güncelleyeceksen ekle. orders ve adjust boş olabilir; işlem yapmıyorsan market_view içinde nedenini yaz.
 research_notes'a incelediğin HER hisseyi yaz. candidates: beğenip henüz almadığın hisselerin TAM listesi (en fazla 6); listeden çıkardığının nedenini research_notes'a yaz. watchlist: yükselişini beklediğin ve yakından izlemek istediğin hisselerin TAM listesi (en fazla 12; eldekiler otomatik eklenir).
 levels: takip ettiğin ve elindeki hisseler için grafiğe çizilecek destek/direnç (hisse başına en fazla 3+3, fiyat verisiyle tutarlı).`;
@@ -532,7 +537,8 @@ function decisionPrompt(kind, d) {
     preopen: 'Açılış seansı (emir toplama). Emirlerin seans açılınca açılış fiyatından gerçekleşir; fiyatlar dünkü kapanıştır.',
     session: `Seans içi değerlendirme (yaklaşık ${SESSION_REVIEW_MIN} dakikada bir). Emirlerin şimdiki fiyattan hemen gerçekleşir. Önce elindekilere bak: alış nedenleri hâlâ geçerli mi? Geçerliyse taşı. Sonra araçlarınla yükselişi yakında başlayacak yeni bir hisse ara; bulamazsan bekle.`,
     trigger: `ANLIK TETİK — saatlik değerlendirmeyi beklemeden sana soruluyor: ${d.trigger}. Gerekirse hemen işlem yap; gerekmiyorsa hiçbir şey yapmamak da geçerli. Emirlerin şimdiki fiyattan gerçekleşir.`,
-    night: `Akşam analizi (piyasa kapalı). Günün kapanış verileriyle karar ver; emirlerin ${d.forDay} seansının açılışında gerçekleşir. Elindekilerin alış nedeni sürüyor mu; yükselişi yakında başlayacak yeni bir hisse var mı?`,
+    night: `Akşam analizi (piyasa kapalı). Günün kapanış verileriyle karar ver; emirlerin ${d.forDay} seansı başlamadan girilir ve açılışta gerçekleşir. Acelen yok, araştırma adımlarını rahatça kullan. Asıl alım kararını şimdi ver: "bu hisse şu an 50 TL, ucuz; yarın açılışta en fazla 51 TL'den alırım" (limit: 51). Elindekilerin alış nedeni sürüyor mu?`,
+    recheck: `Emir kontrolü (piyasa kapalı). ${d.forDay} açılışı için emirlerin aşağıda BEKLEYEN EMİRLER'de; yazmadan geçersen aynen geçerli kalırlar. Son karardan bu yana çıkan KAP haberine ve gelişmeye bak. Vazgeçtiğin emri cancel'a yaz; fiyatını, miktarını değiştireceğin emri orders'a yeniden yaz (eskisinin yerine geçer); daha iyi bir hisse bulduysan ekle.`,
     close: 'Kapanışa az kaldı (kapanış seansı 18:00–18:10). Olağan olan pozisyonları taşımaktır; yalnızca alış nedeni bozulanı kapat. Emirlerin şimdiki fiyattan hemen gerçekleşir.',
   }[kind];
   return `${intro}
@@ -547,7 +553,10 @@ PORTFÖY: nakit ${tl(d.cash)} ₺ (%${r1(d.cash / (d.equity || 1) * 100)}) · ö
 Açık pozisyonlar:
 ${d.positions.length ? d.positions.map(p => `- ${p.symbol}: ${p.lots} lot · özsermayenin %${r1(p.lots * p.price / (d.equity || 1) * 100)}'i · maliyet ${p.cost} (komisyon dahil) · fiyat ${p.price} · K/Z ${p.pnlPct}% · stop ${p.stop ?? '-'} · hedef ${p.target || '-'} · ${p.boughtAt ? p.boughtAt + "'de alındı" : p.days + ' gündür elde'}${p.why ? ' · alış nedeni: ' + p.why : ''}\n    ${p.thesis || 'TEZİ YOK: dosyasına bak, adjust içinde tezini yaz (technical, fundamentals, story, timing, solid, kap, plan, against, horizon_days, target, target_math, exit_if) ya da sat'}`).join('\n') : '(yok)'}${d.positions.some(p => p.pnlPct <= -10) ? `\nMALİYETİNİN ÇOK ALTINDA: ${d.positions.filter(p => p.pnlPct <= -10).map(p => `${p.symbol} (%${p.pnlPct})`).join(', ')}. Her biri için dosyasına yeniden bak ve research_notes'a kararını nedeniyle yaz: ortalama düşürmek için EKLE, TUT ya da SAT. Düşüşü yeni bir bilanço ya da KAP haberi mi açıklıyor?` : ''}
 
-ELDEKİLERİN DOSYALARI:
+BEKLEYEN EMİRLER (paraları henüz harcanmadı, nakit hesabında bunları düş):
+${d.waiting || '(yok)'}
+
+ELDEKİLERİN VE BEKLEYEN EMİRLERİN DOSYALARI:
 ${d.files || '(yok)'}
 
 TRADER DEFTERİNDEN SON KAYITLAR (yeniden eskiye):
@@ -578,7 +587,7 @@ ${d.table}
 ${tools.HELP}
 
 HER YANITIN TEK BİR JSON'dur ve ikisinden biridir:
-A) ARAŞTIRMA ADIMI (en fazla ${TOOL_ROUNDS} adım, adım başına en fazla ${TOOLS_PER_ROUND} araç): {"dusunce": "ne arıyorum, neden; önceki sonuçlardan ne çıkardım (1-2 cümle)", "araclar": [ ... ]}
+A) ARAŞTIRMA ADIMI (en fazla ${d.maxRounds} adım, adım başına en fazla ${TOOLS_PER_ROUND} araç): {"dusunce": "ne arıyorum, neden; önceki sonuçlardan ne çıkardım (1-2 cümle)", "araclar": [ ... ]}
 ${d.mustResearch ? 'B) SON KARAR: biçimi ilk araç sonuçlarıyla birlikte gelecek. İLK YANITIN MUTLAKA A OLMALI.' : FINAL}
 
 ${d.mustResearch ? 'BU KARARDA YENİ ADAY ARA: önce fikrini yaz ve o fikre göre kendi taramalarını yap (ilk adımda birkaç farklı tarama iyi olur), sonra çıkanlardan elinde olmayan en az 3 hisseyi incele. Tablodan göz kararı hisse seçme.\nARADIĞIN: ucuz kalmış ya da yükselmiş ama önünde hâlâ yer olan hisse; iki tür için de ayrı tarama yapabilirsin. Aylık hedefin gerisinde olmak bir hisseyi kovalamak için neden değildir. "dusunce" içinde yaz: hangi işaretleri görmeyi bekliyorum, bu taramayla onları nasıl arıyorum? Nakit azsa da araştır: iyi adayı takip listene al, tezi bozulan ya da vadesi dolan hissenin yerine geçebilirsin.' : 'Yeni aday aramak istersen araçları kullan; elindekiler yolundaysa ve nakit yoksa doğrudan son kararı da yazabilirsin.'}
@@ -723,6 +732,38 @@ function openedDay(entries, symbol) {
   return open;
 }
 
+// Orders still waiting: the newest per share and side, not filled, refused or cancelled since, and not from a session already over.
+// (Holidays: an order may wait up to 3 days for its session.)
+function openOrders(st, today = isoDay()) {
+  const after = (x, o) => x.day > o.day || (x.day === o.day && x.time >= o.time), seen = new Set();
+  return st.entries.filter(o => {
+    if (o.kind !== 'order' || !isFresh(o.line) || (o.forDay < today && daysBetween(o.forDay, today) > 3)) return false;
+    const key = o.side + o.symbol;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    if (o.forDay < today && st.entries.some(e => e.kind === 'decision' && e.day === o.forDay && /· (seans içi|kapanış) ·/.test(e.line))) return false;
+    return !st.entries.some(e => e.symbol === o.symbol && after(e, o) && (e.kind === 'cancel' || (e.kind === 'trade' && e.side === o.side)))
+      && !st.entries.some(e => e.kind === 'note' && after(e, o) && e.line.includes('gerçekleşmeyen emirler') && e.line.includes(' ' + o.symbol + ':'));
+  });
+}
+const orderLine = (stamp, o, forDay) => {
+  const sell = String(o.side || '').toUpperCase() === 'SELL';
+  return `${stamp} · EMİR · ${sell ? 'SAT' : 'AL'} · ${bare(o.symbol)} · %${sell ? (Number(o.sell_pct) || 100) : (Number(o.budget_pct) || 10)}${!sell && Number(o.limit) > 0 ? ' · en fazla ' + tl(Number(o.limit)) : ''}${o.stop !== undefined && o.stop !== null && o.stop !== '' && Number(o.stop) >= 0 ? ' · stop ' + tl(Number(o.stop)) : ''}${Number(o.target) > 0 ? ' · hedef ' + tl(Number(o.target)) : ''} · için ${forDay} · ${clean(o.reason, 140)}`;
+};
+// Today's first traded price per share. Quotes can lag the open, so an order given before it is filled at the real opening price.
+async function openPrices(b, symbols) {
+  const rows = symbols.length ? await b.eval(`(async () => {
+    const out = [], day = t => new Date(t * 1000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
+    for (const s of ${JSON.stringify(symbols)}) {
+      const j = await fetch('api_market_history.php?symbol=' + encodeURIComponent(s) + '&exchange=BIST&range=15MIN&refresh=1', { credentials: 'same-origin' }).then(r => r.json()).catch(() => ({}));
+      const c = (j.candles || []).find(x => day(x.time) === ${JSON.stringify(isoDay())} && x.close > 0);
+      if (c) out.push([s, c.open || c.close]);
+    }
+    return out;
+  })()`, 90000).catch(() => []) : [];
+  return Object.fromEntries((Array.isArray(rows) ? rows : []).filter(r => r && r[1] > 0).map(r => [r[0], r2(r[1])]));
+}
+
 function positionView(st, prices) {
   return st.pf.positions.map(p => {
     const buy = st.entries.find(e => e.kind === 'trade' && e.side === 'AL' && e.symbol === p.symbol);
@@ -780,7 +821,7 @@ async function execute(b, ctx, st, orders, prices, label, provider) {
       done.push(`AL ${symbol}`);
     } else skipped.push(`${symbol}: geçersiz yön`);
   }
-  if (skipped.length) lines.push(`${today} ${clock().hhmm} · NOT · uygulanmayan emirler: ${skipped.join('; ')}`);
+  if (skipped.length) lines.push(`${today} ${clock().hhmm} · NOT · gerçekleşmeyen emirler: ${skipped.join('; ')}`);
   return { lines: lines.reverse(), done, skipped };
 }
 
@@ -891,7 +932,7 @@ function diaryEntry(d, o, symbol, status) {
   const until = new Date(Date.parse(isoDay() + 'T12:00:00Z') + days * 86400000).toISOString().slice(0, 10);
   const line = (name, text, n = 700) => String(text || '').trim() ? `${name}: ${clean(text, n)}` : '';
   return [`══ ${d.stamp} · ${symbol} · ${status} · fiyat ${tl(price)} ₺ · özsermayenin %${Number(o.budget_pct) || 10}'i`, line('KARARIM', o.plan),
-    `HEDEF: ${tl(Number(o.target))} ₺ (${pct(Number(o.target))}) · BEKLEME SÜRESİ: yaklaşık ${days} gün (${until}), hedef gelmezse uzatılabilir · STOP: ${Number(o.stop) > 0 ? `${tl(Number(o.stop))} ₺ (${pct(Number(o.stop))})` : 'yok, kararı kendim vereceğim'}`,
+    `${Number(o.limit) > 0 ? `ALIM FİYATI: en fazla ${tl(Number(o.limit))} ₺ (${pct(Number(o.limit))}) · ` : ''}HEDEF: ${tl(Number(o.target))} ₺ (${pct(Number(o.target))}) · BEKLEME SÜRESİ: yaklaşık ${days} gün (${until}), hedef gelmezse uzatılabilir · STOP: ${Number(o.stop) > 0 ? `${tl(Number(o.stop))} ₺ (${pct(Number(o.stop))})` : 'yok, kararı kendim vereceğim'}`,
     line('HEDEFİN HESABI', o.target_math), line('NEDEN ŞİMDİ', o.timing), line('TEKNİK', o.technical), line('BİLANÇO VE DEĞERLEME', o.fundamentals), line('NEDEN BATMAZ', o.solid), line('RESMÎ RAKAMLAR (robot, KAP raporundan)', (d.balance || {})[symbol]), line('KAP KONTROLÜM', o.kap), line('KAP\'TA DİKKAT ÇEKENLER (robot, son 1 yıl)', (d.kap || {})[symbol], 900), line('HİKÂYE', o.story),
     line('KARŞI KANIT', o.against), line('ŞU OLURSA VAZGEÇERİM', o.exit_if), line('BAKTIKLARIM', (d.looked[symbol] || []).join(', ')), line('NASIL BULDUM', d.steps.join(' | '), 900),
     line('DEĞERLENDİRİP ALMADIKLARIM', d.passed.filter(x => !x.startsWith(symbol + ' ')).join('; '), 900), ''].filter((x, i, a) => x || i === a.length - 1);
@@ -921,11 +962,13 @@ async function decide(b, ctx, st, kind, extra = {}) {
   let comments = 0, searches = 0;
   const freshLines = st.journal.lines.filter(isFresh), lastCandidates = (freshLines.find(l => / · ADAY · /.test(l)) || '').slice(0, 16);
   const recent = freshLines.filter(l => !/ · (İZLEME|ADAY) · /.test(l) && (!/ · KARAR · /.test(l) || ++comments <= 2) && (!/ · ARAMA · /.test(l) || ++searches <= 3)).slice(0, 40);
-  const files = await research(b, ctx, [...held], prices);
+  const waiting = openOrders(st), files = await research(b, ctx, [...new Set([...held, ...waiting.map(o => o.symbol)])], prices);
+  const maxRounds = kind === 'night' ? NIGHT_ROUNDS : TOOL_ROUNDS;
   // Looking around is part of the job even when fully invested: the day's first review and the evening analysis must research.
   const mustResearch = kind === 'night' || (kind === 'session' && !st.entries.some(e => e.kind === 'decision' && e.day === today && /· seans içi ·/.test(e.line)));
   const data = {
-    mustResearch, files: [...held].map(s => fileText(s, files[s], true)).join('\n'),
+    mustResearch, maxRounds, files: Object.keys(files).map(s => fileText(s, files[s], held.has(s))).join('\n'),
+    waiting: waiting.map(o => `- ${o.line}`).join('\n'),
     now: `${today} ${clock().hhmm}`, strategy: st.strategy, cash: st.pf.cash.value, equity: equityOf(st, prices), goal: goalText(st, equityOf(st, prices)),
     candidates: lastCandidates ? freshLines.filter(l => / · ADAY · /.test(l) && l.startsWith(lastCandidates)).join('\n') : '',
     positions, recent, index: index.view, dataNote, sales: afterSales(st, prices), watch: watchNow,
@@ -945,7 +988,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
     .map(p => { const own = list(answer.adjust).filter(a => sym(a.symbol) === p.symbol); return own.some(a => !thesisGap(a)) ? null : `${p.symbol}: ${own.length ? thesisGap(own[0]) : 'tez yazılmamış'}`; }).filter(Boolean);
   // The AI works step by step with the site's tools until it writes its final decision. A share it wants to buy without having
   // read its file gets the file and is asked again.
-  const opened = new Set([...held].filter(s => files[s] && files[s].file && files[s].tech)), tried = new Set(), steps = [], talk = [...messages], known = new Set(st.market.map(m => m.symbol));
+  const opened = new Set(Object.keys(files).filter(s => files[s] && files[s].file && files[s].tech)), tried = new Set(), steps = [], talk = [...messages], known = new Set(st.market.map(m => m.symbol));
   const open = async wanted => {
     const all = [...new Set(wanted)].filter(s => known.has(s) || held.has(s)), names = all.slice(0, RESEARCH_MAX);
     if (!names.length) return { hata: 'hisse listesinde yok' };
@@ -972,7 +1015,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
   };
   const calls = answer => list(answer.araclar).filter(q => q && typeof q === 'object').slice(0, TOOLS_PER_ROUND);
   try {
-    for (let round = 1; round <= TOOL_ROUNDS; round++) {
+    for (let round = 1; round <= maxRounds; round++) {
       let todo = calls(ai);
       let missing = '';
       if (!todo.length) { const gap = shortfall(ai); if (!gap.todo.length && !gap.text) break; todo = gap.todo; missing = [gap.text, gap.todo.length ? 'almak istediğin hisselerin bakmadığın verileri yukarıda, kararını bunlarla yeniden değerlendir' : ''].filter(Boolean).join('; '); }
@@ -987,7 +1030,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
         results.push(`## ${tools.label(q)}\n${text.length > 30000 ? text.slice(0, 30000) + ' …(kesildi)' : text}`);
       }
       if (todo.length) steps.push(`${round})${missing ? ' robot tamamlattı:' : ''} ${todo.map(tools.label).join(', ')}${ai.dusunce ? ' — ' + ai.dusunce : ''}`);
-      talk.push({ role: 'assistant', content: JSON.stringify(ai) }, { role: 'user', content: resultsPrompt({ round, missing, first: mustResearch && round === 1, results: results.join('\n\n').slice(0, Math.max(8000, Math.min(75000, Math.floor((320000 - Buffer.byteLength(JSON.stringify(talk))) / 1.3)))), left: TOOL_ROUNDS - round, gaps: thesisGaps(ai), cash: data.cash, equity: data.equity }) });
+      talk.push({ role: 'assistant', content: JSON.stringify(ai) }, { role: 'user', content: resultsPrompt({ round, missing, first: mustResearch && round === 1, results: results.join('\n\n').slice(0, Math.max(8000, Math.min(75000, Math.floor((320000 - Buffer.byteLength(JSON.stringify(talk))) / 1.3)))), left: maxRounds - round, gaps: thesisGaps(ai), cash: data.cash, equity: data.equity }) });
       const next = await askAI(b, talk, 20000, 'medium'); // 'high' ran into the length limit in 2 of 8 trials (2026-12-23)
       // The watchlist and levels of an earlier answer stay unless a later one gives its own.
       ai = { ...next.data, watchlist: list(next.data.watchlist).length ? next.data.watchlist : ai.watchlist, candidates: Array.isArray(next.data.candidates) ? next.data.candidates : ai.candidates, levels: [...list(next.data.levels), ...list(ai.levels)], adjust: [...list(next.data.adjust), ...list(ai.adjust)], strategy: next.data.strategy || ai.strategy };
@@ -1032,12 +1075,13 @@ async function decide(b, ctx, st, kind, extra = {}) {
   // Selling is the AI's call; what it says has changed is kept for the diary.
   const changes = orders.filter(o => !isBuy(o) && String(o.changed_now || '').trim()).map(o => `DEĞİŞEN · ${sym(o.symbol)} · ${clean(o.changed_before, 160)} → ${clean(o.changed_now, 200)}`);
   const stamp = `${today} ${clock().hhmm}`;
-  const label = { preopen: 'açılış seansı', session: 'seans içi', trigger: 'tetik: ' + clean(extra.trigger, 120), close: 'kapanış', night: 'akşam analizi · için ' + extra.forDay }[kind];
+  const label = { preopen: 'açılış seansı', session: 'seans içi', trigger: 'tetik: ' + clean(extra.trigger, 120), close: 'kapanış', night: 'akşam analizi · için ' + extra.forDay, recheck: 'emir kontrolü · için ' + extra.forDay }[kind];
   const head = [`${stamp} · KARAR · ${provider} · ${label} · ${clean(ai.market_view, 240)}`];
   if (!st.strategy && ai.strategy) {
     await writeNote(b, ctx, STRATEGY_TITLE, [`${stamp} · ${provider} · ilk strateji · ${STRATEGY_VERSION}`, '', ...String(ai.strategy).split('\n')]);
     st.strategy = String(ai.strategy);
   }
+  for (const x of list(ai.cancel)) { const c = sym(x && typeof x === 'object' ? x.symbol : x); if (waiting.some(o => o.symbol === c) && !orders.some(o => sym(o.symbol) === c)) head.unshift(`${stamp} · EMİR İPTAL · ${c} · ${clean(x.reason, 160)}`); }
   if (steps.length) head.unshift(`${stamp} · ARAMA · ${clean(steps.join(' | '), 900)}`);
   for (const n of list(ai.research_notes).slice(0, 12).reverse()) if (n && opened.has(sym(n.symbol))) head.unshift(`${stamp} · ARAŞTIRMA · ${sym(n.symbol)} · ${clean(n.verdict, 12)} · ${clean(n.note, 260)}`);
   for (const x of list(ai.candidates).slice(0, 6).reverse()) if (x && known.has(sym(x.symbol)) && !orders.some(o => isBuy(o) && sym(o.symbol) === sym(x.symbol))) head.unshift(`${stamp} · ADAY · ${sym(x.symbol)} · ${clean(x.why, 220)} · tetik: ${clean(x.trigger, 140)}`);
@@ -1209,16 +1253,21 @@ async function tick(b, ctx) {
     await writeNote(b, ctx, JOURNAL_TITLE, st.journal.lines);
     st.entries = parseJournal(st.journal.lines);
   };
-  const after = (x, o) => x.day > o.day || (x.day === o.day && x.time >= o.time);
-  const filled = o => st.entries.some(t => t.kind === 'trade' && t.symbol === o.symbol && after(t, o));
-  const refused = o => st.entries.some(n => n.kind === 'note' && after(n, o) && n.line.includes(' ' + o.symbol + ':'));
-
   if (ph === 'session') {
     const lines = [], notes = [];
-    // 1) Orders from the evening analysis for today (valid up to 3 days over holidays) → at the first prices.
-    const pending = st.entries.filter(e => e.kind === 'order' && isFresh(e.line) && e.forDay <= today && daysBetween(e.forDay, today) <= 3 && !filled(e) && !refused(e));
+    // 1) Waiting orders. One given before the open is filled at the opening price; one with a limit waits all day for its price.
+    const due = openOrders(st, today).filter(e => e.forDay <= today), early = e => e.day < today || toMin(e.time) < 10 * 60;
+    const opens = await openPrices(b, [...new Set(due.filter(early).map(e => e.symbol))]), pending = [], held = [];
+    for (const o of due) {
+      const open = early(o) ? opens[o.symbol] : 0, now = prices[o.symbol], fits = p => o.side === 'SAT' || !o.limit || p <= o.limit;
+      // No opening trade seen yet: wait for it, but not beyond 10:45.
+      if (early(o) && !open && c.minutes < 10 * 60 + 45) { held.push(`${o.symbol} açılış fiyatı bekleniyor`); continue; }
+      if (open && fits(open)) pending.push([o, open]);
+      else if (now > 0 && fits(now)) pending.push([o, now]);
+      else held.push(`${o.symbol} en fazla ${tl(o.limit)} ₺, şimdi ${tl(now)} ₺`);
+    }
     if (pending.length) {
-      const r = await execute(b, ctx, st, pending.map(o => ({ symbol: o.symbol, side: o.side === 'SAT' ? 'SELL' : 'BUY', budget_pct: o.pct, sell_pct: o.pct, stop: o.stop, target: o.target, reason: o.line.split(' · ').slice(-1)[0] })), prices, '(açılış) ', 'emir');
+      const r = await execute(b, ctx, st, pending.map(([o]) => ({ symbol: o.symbol, side: o.side === 'SAT' ? 'SELL' : 'BUY', budget_pct: o.pct, sell_pct: o.pct, stop: o.stop, target: o.target, reason: o.line.split(' · ').slice(-1)[0] })), { ...prices, ...Object.fromEntries(pending.map(([o, p]) => [o.symbol, p])) }, '(emir) ', 'emir');
       lines.unshift(...r.lines); notes.push(...r.done);
     }
     // 2) The AI's stops and targets.
@@ -1241,31 +1290,37 @@ async function tick(b, ctx) {
       // A strategy from before the current rules is rewritten first, not after the close.
       if (isOutdated(st)) notes.push(await reflect(b, ctx, st));
       const d = await decide(b, ctx, st, kind);
-      const r = await execute(b, ctx, st, d.orders, d.prices, kind === 'close' ? 'kapanış · ' : 'seans içi · ', d.provider);
-      await save([...r.lines, ...d.head]);
-      await saveTheses(b, ctx, st, d, r.done.filter(x => x.startsWith('AL ')).map(x => x.slice(3)));
-      await saveDiary(b, ctx, [...buysOf(d, r.done.filter(x => x.startsWith('AL ')).map(x => x.slice(3)), 'ALDIM'), ...fills(r.lines)]);
+      // A buy with a limit under the present price waits for it the rest of the day.
+      const later = d.orders.filter(o => String(o.side || '').toUpperCase() === 'BUY' && Number(o.limit) > 0 && d.prices[bare(o.symbol)] > Number(o.limit));
+      const r = await execute(b, ctx, st, d.orders.filter(o => !later.includes(o)), d.prices, kind === 'close' ? 'kapanış · ' : 'seans içi · ', d.provider);
+      await save([...r.lines, ...later.map(o => orderLine(`${today} ${clock().hhmm}`, o, today)), ...d.head]);
+      await saveTheses(b, ctx, st, d, [...r.done.filter(x => x.startsWith('AL ')).map(x => x.slice(3)), ...later.map(o => bare(o.symbol))]);
+      await saveDiary(b, ctx, [...buysOf(d, r.done.filter(x => x.startsWith('AL ')).map(x => x.slice(3)), 'ALDIM'), ...buysOf(d, later.map(o => bare(o.symbol)), 'BEKLEYEN ALIM EMRİ'), ...fills(r.lines)]);
       notes.push(...r.done);
       review = ` · ${kind === 'close' ? 'kapanış' : 'seans'} kararı (${d.provider})${r.skipped.length ? ', uygulanmayan ' + r.skipped.length : ''} · ${d.dataNote}`;
       st.pf = await readPortfolio(b, ctx);
       chart = await refreshChart(b, ctx, st, d.prices, d);
     } else if (notes.length) chart = await refreshChart(b, ctx, st, prices, null);
-    return `seans · ${notes.length ? notes.join(', ') : 'işlem yok'}${review}${chart === 'ok' ? '' : ' · grafik: ' + chart} · ${summary()}`;
+    return `seans · ${notes.length ? notes.join(', ') : 'işlem yok'}${held.length ? ' · bekleyen emir: ' + held.join('; ') : ''}${review}${chart === 'ok' ? '' : ' · grafik: ' + chart} · ${summary()}`;
   }
 
   // Closed. Weekly reflection first (Friday evening or the weekend), or a first strategy when there is none.
   const reflectedDay = (String(st.strategyLines[0] || '').match(/^(\d{4}-\d{2}-\d{2})/) || [])[1] || '';
   const weekly = (c.day === 'Fri' && c.minutes >= 18 * 60 + 10) || c.day === 'Sat' || c.day === 'Sun';
   const outdated = isOutdated(st);
-  if (!st.strategy || outdated || (weekly && (!reflectedDay || daysBetween(reflectedDay, today) >= 5))) return (await reflect(b, ctx, st)) + ' · ' + summary();
+  // A missing or outdated strategy is written first and the analysis follows in the same run: the next open must not be missed.
+  let wrote = '';
+  if (!st.strategy || outdated) wrote = (await reflect(b, ctx, st)) + ' · ';
+  else if (weekly && (!reflectedDay || daysBetween(reflectedDay, today) >= 5)) return (await reflect(b, ctx, st)) + ' · ' + summary();
 
-  // Evening/night analysis: once per coming session (after 18:15, or before the open if the evening one failed).
+  // Evening analysis for the coming session (after 18:15, or before the open if it failed); on every later day until that session,
+  // so also at 09:00 before the open, the waiting orders are checked once more against new KAP news.
   // ROBOT_TRADER_SIMDI=1 (local tests only) runs it at any closed time.
   const forDay = nextSessionDay(c);
   const evening = c.minutes >= 18 * 60 + 15 || c.minutes < 9 * 60 + 30 || !c.weekday || process.env.ROBOT_TRADER_SIMDI === '1';
-  const done = st.entries.some(e => e.kind === 'decision' && isFresh(e.line) && e.line.includes('· için ' + forDay));
-  if (!evening || done) return `seans kapalı · ${done ? forDay + ' emirleri hazır' : 'akşam analizi 18:15 sonrası'} · ${summary()}`;
-  const d = await decide(b, ctx, st, 'night', { forDay });
+  const made = st.entries.filter(e => e.kind === 'decision' && isFresh(e.line) && e.line.includes('· için ' + forDay)), done = made.some(e => e.day === today);
+  if (!evening || done) return `${wrote}seans kapalı · ${done ? forDay + ' emirleri hazır' : 'akşam analizi 18:15 sonrası'} · ${summary()}`;
+  const d = await decide(b, ctx, st, made.length ? 'recheck' : 'night', { forDay });
   const stamp = `${today} ${clock().hhmm}`;
   const orders = [...d.orders];
   // Stops broken at the close become sell orders even if the AI kept the position.
@@ -1273,18 +1328,15 @@ async function tick(b, ctx) {
     const selling = orders.some(o => String(o.symbol || '').toUpperCase() === p.symbol && String(o.side || '').toUpperCase() === 'SELL');
     if (p.stop && p.price <= p.stop && !selling) orders.push({ symbol: p.symbol, side: 'SELL', sell_pct: 100, reason: `kapanış stop ${tl(p.stop)} ₺ altında` });
   }
-  const lines = orders.map(o => {
-    const sell = String(o.side || '').toUpperCase() === 'SELL';
-    return `${stamp} · EMİR · ${sell ? 'SAT' : 'AL'} · ${String(o.symbol || '').toUpperCase().replace(/^BIST:/, '')} · %${sell ? (Number(o.sell_pct) || 100) : (Number(o.budget_pct) || 10)}${o.stop !== undefined && o.stop !== null && o.stop !== '' && Number(o.stop) >= 0 ? ' · stop ' + tl(Number(o.stop)) : ''}${Number(o.target) > 0 ? ' · hedef ' + tl(Number(o.target)) : ''} · için ${forDay} · ${clean(o.reason, 140)}`;
-  });
+  const lines = orders.map(o => orderLine(stamp, o, forDay));
   await save([...lines.reverse(), ...d.head]);
   await saveTheses(b, ctx, st, d, orders.map(o => String(o.symbol || '').toUpperCase().replace(/^BIST:/, '')));
   await saveDiary(b, ctx, buysOf(d, orders.map(o => bare(o.symbol)), `ALIM EMRİ, ${forDay} açılışında`));
   const chart = await refreshChart(b, ctx, st, prices, d);
-  return `akşam analizi: ${orders.length} emir ${forDay} için, ${d.watch.length} hisse takipte (${d.provider}) · ${d.dataNote}${chart === 'ok' ? '' : ' · grafik: ' + chart} · ${summary()}`;
+  return `${wrote}${made.length ? 'emir kontrolü' : 'akşam analizi'}: ${orders.length} emir ${forDay} için, ${d.watch.length} hisse takipte (${d.provider}) · ${d.dataNote}${chart === 'ok' ? '' : ' · grafik: ' + chart} · ${summary()}`;
 }
 
 module.exports = {
   traderStep: { name: 'Sanal trader (yapay zekâ)', run: tick },
-  traderTick: tick, analyse, parseJournal, phase, decide, execute, positionView, fileText, profitGap, thesisLine, thesisGap, kapGap, balanceText, diaryEntry, isFresh, SYSTEM,
+  traderTick: tick, analyse, parseJournal, phase, decide, execute, openOrders, orderLine, positionView, fileText, profitGap, thesisLine, thesisGap, kapGap, balanceText, diaryEntry, isFresh, SYSTEM,
 };

@@ -49,6 +49,9 @@ noktası üzerinden Gemini'ye sorar; Gemini yanıt vermezse veya bozuk yanıt ve
 - **Alım felsefesi (ozgur-v10, 2026-12-29):** ucuz kalmış ya da yükselmiş ama önünde hâlâ yer olan sağlam şirketi bul, hedefe kadar bekle. Alım-satım sınırı
   yok: hangi hisse (borsadaki hepsi), kaç hisse, ne kadar para, stop koyup koymamak, zararda ekleme (ortalama düşürme) ve satış yapay zekânın kararı.
   Trader 2026-12-29 17:56'da sıfır hisseyle yeniden başlatıldı; `FRESH_FROM` öncesindeki emir ve kayıtlar kullanılmaz.
+- **Açılış emirleri:** asıl karar seans kapalıyken verilir (akşam 18:15 sonrası, 8 araştırma adımına kadar). Emir "en fazla 51 TL" gibi bir üst fiyat taşıyabilir;
+  açılış fiyatı uygunsa oradan, değilse gün içinde o fiyata inince alınır, inmezse gün sonunda düşer. 09:00 turunda gece çıkan habere göre emir
+  değiştirilir ya da iptal edilir (`EMİR İPTAL`).
 - **Kalan korumalar (sınır değil, hata önleme):** yalnız eldeki nakit; dosyası okunmamış, KAP'ına bakılmamış ya da nedeni yazılmamış hisse alınmaz; uydurma sayı
   kabul edilmez; defter okunamazsa işlem yapılmaz.
 - **KAP kontrolü:** site son 1 yılın bildirimlerinde sorun arar (`kap_sorun_taramasi_1_yil`); "ÖNEMLİ" işaretlileri tarihiyle değerlendirmeyen alım uygulanmaz.
@@ -90,7 +93,7 @@ izlemesi atlanır.
 
 | Ne zaman | Mod | Tarayıcı |
 |---|---|---|
-| Hafta içi 10:05–13:55 | Canlı izleme, öğleden önce (sanal trader: akşam emirleri açılışta, ~2 saatte bir yapay zekâ kararı, 5 dk'da bir stop/hedef) | Firefox |
+| Hafta içi 09:45–13:55 | Canlı izleme, öğleden önce (sanal trader: akşam emirleri açılışta, ~2 saatte bir yapay zekâ kararı, 5 dk'da bir stop/hedef) | Firefox |
 | Hafta içi 14:00–kapanış | Canlı izleme, öğleden sonra (aynı trader akışı + ~17:35 kapanış kararı) | Firefox |
 | Hafta içi 09:00 | Kapalı piyasa turu | Firefox + Edge |
 | Hafta sonu 11:00, 17:00 | Kapalı piyasa turu | Firefox + Edge |

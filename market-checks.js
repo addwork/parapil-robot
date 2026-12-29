@@ -58,6 +58,7 @@ async function liveWatch(b, ctx) {
     const moved = Object.keys(snap.prices).filter(id => lastPrices[id] !== undefined && snap.prices[id] !== lastPrices[id]).length;
     if (moved) { priceUpdates += moved; lastPriceChange = Date.now(); }
     lastPrices = snap.prices;
+    if (!inSession()) lastPriceChange = Date.now(); // started before the open: silence is normal until then
     if (inSession()) {
       if (['closed', 'stale', 'unavailable'].includes(snap.state)) badStateSamples++;
       if (Date.now() - lastPriceChange > 10 * 60000) await report('frozen', 'Seans saatinde 10 dakikadır hiçbir BIST fiyatı değişmedi (durum: ' + (snap.statusText || snap.state || 'bilinmiyor') + '). Canlı veri akışı durmuş olabilir; resmi tatil değilse kontrol edin.');
