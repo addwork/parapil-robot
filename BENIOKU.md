@@ -44,10 +44,15 @@ noktası üzerinden Gemini'ye sorar; Gemini yanıt vermezse veya bozuk yanıt ve
   kontrolü, ~17:35 kapanış kararı. Akşam analizi ertesi açılış için emir (EMİR) verir.
 - **İşlemsiz deneme:** `ROBOT_TRADER_DENEME=1` ile not, işlem ve grafik kaydı yapılmaz, yalnızca konsola yazılır.
 - **Haftalık:** cuma akşamı / hafta sonu kendi sonuçlarına bakar, "Strateji defteri (robot)" notunu yeniden yazar.
-- **Araştırma:** yapay zekâ önce en fazla 5 aday seçer; robot her birinin dosyasını açar: teknik analiz (`teknik.js`, sitenin kendi
-  gösterge, formasyon ve seviye modülleriyle), KAP'taki son finansal rapor, geçmiş çeyrekler, değerleme, analist hedefleri ve KAP
-  açıklamaları (`api_robot_trader_research.php`). Son karar dosyalar okunduktan sonra verilir. Dosyasız ya da tezsiz alım yapılmaz.
-- **Yatırım tezi:** her alımın nedeni, hedef fiyatı, vadesi, hedef hesabı ve tezi bozacak olay "Yatırım tezleri (robot)" notuna
+- **Ana amaç (2026-12-29):** yükseliş başlamadan hisseyi bulmak. Hisseyi hangi işarete göre seçeceğini yapay zekâ belirler; robot ön eleme yapmaz,
+  300 hissenin tamamını gönderir.
+- **Araştırma (`araclar.js`):** yapay zekâ kararından önce en çok 5 adımda sitenin araçlarını kullanır: kendi taraması (`tara`), hisse dosyası
+  (`incele`: teknik analiz `teknik.js`, KAP raporu, değerleme, haberler), mumlar (`grafik`, 15 dakikadan aylığa), Piyasalar'ın 49 göstergesi
+  (`gosterge`), kurum hareketleri (`kurumlar`, `kurum_tarama`: `api_robot_trader_tool.php`) ve `adil_deger`. Günün ilk kararında ve akşam analizinde
+  kendi taraması ve elinde olmayan en az 3 hissenin incelemesi şarttır. Alınacak hissenin dosyasına, grafiğine ve kurum hareketine bakılmadıysa
+  robot bunları açıp kararı yeniden sorar. Adımlar deftere "ARAMA" satırıyla yazılır.
+- **Uydurma sayı denetimi:** hedef hesabındaki hisse başı kâr bugünkünün 3 katını geçerse alım yapılmaz (`profitGap`).
+- **Yatırım tezi:** her alımın nedeni, neden şimdi yükseleceği, hedef fiyatı, vadesi, hedef hesabı ve tezi bozacak olay "Yatırım tezleri (robot)" notuna
   yazılır, sonraki kararlarda karşısına çıkar. Tez güçlenirse eldeki hisseye ekleme yapılabilir.
 - **Satış şartı:** vadesi dolmamış hisse, alıştan sonra o hissede neyin değiştiği yeni bir sayıyla yazılmadan satılmaz; ona bağlı alım da
   yapılmaz (`saleGap`). Stop ve hedef satışları bu şarta bağlı değildir. Geçerli değişiklik deftere "DEĞİŞEN" satırıyla yazılır.
