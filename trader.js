@@ -50,6 +50,10 @@ const TOOLS_PER_ROUND = 8;
 const COMMISSION = 0.002;          // per side, like a retail broker: buys cost +0,2%, sells pay −0,2%
 const MONTHLY_TARGET_PCT = 10;     // the month's goal on month-start equity
 const MONTH_TITLE = 'Aylık hedef (robot)';
+// Like a person at the screen (user, 2026-12-29): live prices are compared with its levels every 30 s, a short look by the AI every
+// GLANCE_MIN minutes (or when the AI itself said it would be back) says "wait" or "act"; acting opens a full decision at once. Looks stop at CALLS_FOR_GLANCES of the day's 160 calls.
+const GLANCE_MIN = 15, CALLS_FOR_GLANCES = 120;
+const WATCH_NOTE = 'Canlı izleme (robot)';
 const SESSION_REVIEW_MIN = 120;          // AI review interval during the session
 // Strategy notes written before the profit-seeking session trader (2026-12-08) are rewritten once.
 // ozgur-v10 (2026-12-29, user): no trading limits at all; cheap shares or risen ones with room left; KAP problems checked before every
@@ -297,7 +301,7 @@ async function sellOnSite(b, ctx, position, lots, price, reason) {
 // ---- Market data through the site's own APIs (robot session); candles are cached for the whole run ----
 // Daily candles come from the site's cache when it is fresh; never start many provider refreshes at once
 // (100 at once used to fill the hosting's concurrent-process limit and slow the whole site).
-const memory = { candles: {}, universe: [], universeAt: 0, market: [], marketAt: 0, files: {}, index: [], month: null, capitalOk: false };
+const memory = { awayUntil: 0, levels: [], hits: {}, alarmed: {}, glanceAt: 0, calls: 0, candles: {}, universe: [], universeAt: 0, market: [], marketAt: 0, files: {}, index: [], month: null, capitalOk: false };
 
 async function fetchUniverse(b, ctx) {
   if (Date.now() - memory.universeAt < 60000 && memory.universe.length) return memory.universe;
@@ -427,6 +431,7 @@ async function askAI(b, messages, maxTokens = 3000, effort = '') {
   // Long thinking can hit the length or time limit: ask once more with less of it.
   if ((res.status === 502 || res.status === 0) && effort === 'high') return askAI(b, messages, maxTokens, 'medium');
   if (res.status !== 200 || !res.body || !res.body.success) throw new Error('Yapay zekâ yanıt vermedi: ' + (res.body?.error || 'HTTP ' + res.status));
+  memory.calls = Number(res.body.callsToday) || 0;
   let parsed;
   try { parsed = JSON.parse(res.body.content); } catch (e) { throw new Error('Yapay zekâ geçersiz JSON döndürdü'); }
   return { data: parsed, provider: res.body.provider === 'gemini' ? 'Gemini' : 'Groq' };
@@ -502,8 +507,11 @@ BİLGİ (kural değil, kararında kullan) — 6 yıllık BIST verisinde basit de
 - Bir hissenin ne sıklıkta katlandığı (bugün hâlâ işlem görenler, yani biraz iyimser): 3 ayda 2 kat %4; 6 ayda 2 kat %10, 3 kat %3; 1 yılda 2 kat
   %23, 5 kat %3, 10 kat %0,6, 20 kat %0,1. 1 yılda %30'dan çok düşen %11. Büyük hedef koyabilirsin ama kanıtı da o kadar büyük olmalı.
 
-Seans içinde yaklaşık ${SESSION_REVIEW_MIN / 60} saatte bir, kapanışa yakın ve akşam sana sorulur. Seans içi emirlerin şimdiki fiyattan,
-akşam emirlerin ertesi açılışta gerçekleşir; sabah açılıştan önce gece çıkan haberlere göre bir kez daha bakarsın. Stop ve hedeflerini robot her 5 dakikada bir uygular. Stratejini kendi strateji
+SEANSTA EKRAN BAŞINDASIN, bir insan gibi: takip listendeki canlı fiyatlar 30 saniyede bir izlenir, ${GLANCE_MIN} dakikada bir ekrana bakar "bekle" ya da "harekete geç"
+dersin. Bütün gün ekrana bakmak zorunda değilsin: hisselerini aldıysan, hedef uzaktaysa ve yapacak bir şey yoksa tekrar_bak ile ne zaman döneceğini söyleyip çık
+(ör. 90 = 90 dakika sonra, 0 = bugünlük bitti). Sen yokken stop, hedef, bekleyen emir ve alarmların çalışır; kurduğun alarm fiyatı gelince sana hemen sorulur; yaklaşık ${SESSION_REVIEW_MIN / 60} saatte bir ve kapanışa yakın geniş değerlendirme yaparsın. Doğru fiyatı beklemek
+serbest: düşerse alırım deyip izleyebilirsin. Seans içi emirlerin şimdiki fiyattan, seans dışında girdiklerin ertesi açılışta gerçekleşir.
+Stop ve hedeflerini robot her 5 dakikada bir uygular. Stratejini kendi strateji
 defterine yazar, sonuçlarına göre geliştirirsin.
 
 ALIM-SATIM SINIRIN YOK: hangi hisse, kaç hisse, ne kadar para, ne zaman ve nasıl satılacağı tümüyle senin kararın. Robotun uyguladığı yalnızca şunlar:
@@ -521,6 +529,8 @@ const FINAL = `B) SON KARAR:
  "orders": [{"symbol": "ASELS", "side": "BUY", "budget_pct": 30, "limit": 0, "stop": 0, "target": 450, "horizon_days": 90, "technical": "sayılarla teknik kanıt", "fundamentals": "sayılarla bilanço ve değerleme kanıtı", "story": "hikâye", "timing": "neden yakında yükselecek: işaretler, tetik ve şimdiye kadar ne kadar yükseldiği, sayıyla", "solid": "neden batmaz, sayıyla", "kap": "KAP kontrolün: sorun var mı, tarihiyle", "plan": "alım notun, birinci ağızdan 2-4 cümle", "against": "alıma karşı en güçlü kanıt", "target_math": "hedefin hesabı", "exit_if": "tezi bozacak olay", "reason": "tek cümle özet"},
             {"symbol": "THYAO", "side": "SELL", "sell_pct": 100, "replaced_by": "yerine alacağın hisse, yoksa boş", "changed_before": "tezini yazarkenki durum, sayıyla", "changed_now": "bugün değişen durum, yeni sayıyla", "reason": "kısa gerekçe"}],
  "adjust": [{"symbol": "TOASO", "stop": 280, "target": 350, "horizon_days": 90, "technical": "…", "fundamentals": "…", "story": "…", "timing": "…", "solid": "…", "kap": "…", "plan": "…", "against": "…", "target_math": "…", "exit_if": "…", "reason": "…"}],
+ "tekrar_bak": 90,
+ "alarms": [{"symbol": "SAHOL", "below": 92.5, "above": 101, "why": "bu fiyata gelince ne yapmayı düşünüyorum"}],
  "raise": [{"symbol": "SAHOL", "limit": 0, "reason": "bu fiyattan da neden alırım, hedefe göre kalan kazanç"}],
  "cancel": [{"symbol": "SAHOL", "reason": "bekleyen emirden neden vazgeçtin"}],
  "candidates": [{"symbol": "TAVHL", "why": "neden beğendim, sayıyla", "trigger": "ne olursa alırım"}],
@@ -529,6 +539,7 @@ const FINAL = `B) SON KARAR:
  "strategy": "yalnızca strateji defterin yoksa: ilk stratejin (kurallar, risk, ne zaman alır/satarsın), en fazla 1500 karakter"}`;
 const FINAL_RULES = `limit İSTEĞE BAĞLI: 0 = açılış fiyatı ne olursa olsun al. Hedefin çok yukarıdaysa birkaç lira pahalı açılması önemli değildir: 50 TL'lik hisseye 100 TL hedefin varsa 60'tan da alabilirsin. Yalnız belli bir fiyatın üstünde GERÇEKTEN istemiyorsan limit yaz.
 Hisse limitinin üstünde açılırsa sana hemen yeniden sorulur; o fiyattan alıp almayacağına yine sen karar verirsin.
+alarms: canlı izlenecek fiyatların TAM listesi (en fazla 12; below = bu fiyata inerse, above = bu fiyata çıkarsa haber ver; biri yeter). Alan yoksa eski alarmların durur.
 raise: bekleyen emrin üst fiyatını değiştirir (limit 0 = şimdiki fiyattan al); tezini yeniden yazman gerekmez.
 budget_pct özsermayenin yüzdesidir (100'e kadar), sell_pct pozisyonun yüzdesi (100 = tamamı). Elindeki hisseye BUY yazarsan ekleme olur. adjust'ta target 0 = hedef yok, stop 0 = stop yok; tez
 bölümlerini yalnız tez yazacak ya da yeni bilgiyle güncelleyeceksen ekle. orders ve adjust boş olabilir; işlem yapmıyorsan market_view içinde nedenini yaz.
@@ -540,7 +551,8 @@ function decisionPrompt(kind, d) {
     preopen: 'Açılış seansı (emir toplama). Emirlerin seans açılınca açılış fiyatından gerçekleşir; fiyatlar dünkü kapanıştır.',
     session: `Seans içi değerlendirme (yaklaşık ${SESSION_REVIEW_MIN} dakikada bir). Emirlerin şimdiki fiyattan hemen gerçekleşir. Önce elindekilere bak: alış nedenleri hâlâ geçerli mi? Geçerliyse taşı. Sonra araçlarınla yükselişi yakında başlayacak yeni bir hisse ara; bulamazsan bekle.`,
     trigger: `ALMAK İSTEDİĞİN HİSSE YAZDIĞIN FİYATIN ÜSTÜNDE: ${d.trigger}. Bu fiyattan da alır mısın? Karar senin: hedefine göre kalan kazanç hâlâ iyiyse ve o fiyata inmesini beklemiyorsan raise ile limiti kaldır (0) ya da yükselt; inmesini bekleyeceksen hiçbir şey yazma; vazgeçtiysen cancel yaz.`,
-    night: `Akşam analizi (piyasa kapalı). Günün kapanış verileriyle karar ver; emirlerin ${d.forDay} seansı başlamadan girilir ve açılışta gerçekleşir. Acelen yok, araştırma adımlarını rahatça kullan. Asıl alım kararını şimdi ver: "bu hisse şu an 50 TL, ucuz; yarın açılışta en fazla 51 TL'den alırım" (limit: 51). Elindekilerin alış nedeni sürüyor mu?`,
+    night: `Akşam analizi (piyasa kapalı). Günün kapanış verileriyle karar ver; emirlerin ${d.forDay} seansı başlamadan girilir ve açılışta gerçekleşir. Acelen yok, araştırma adımlarını rahatça kullan. Yarın açılışta mutlaka almak istediğin hisse varsa emrini şimdi gir. EMİR BIRAKMAK ZORUNDA DEĞİLSİN: beğendiğin hisseyi alarms ve candidates'e yazıp yarın ekran başında izleyebilir, fiyatı doğru bulduğun anda alabilirsin. Elindekilerin alış nedeni sürüyor mu?`,
+    look: `EKRAN BAŞINDASIN, seans açık: ${d.trigger} Şimdi karar ver: almak, satmak, eklemek ya da beklemek. Alacaksan dosyasına, grafiğine ve kurum hareketine şimdi bak; emrin şimdiki fiyattan hemen gerçekleşir. Fiyat henüz doğru değilse bekle, gerekirse alarmını değiştir.`,
     recheck: `Emir kontrolü (piyasa kapalı). ${d.forDay} açılışı için emirlerin aşağıda BEKLEYEN EMİRLER'de; yazmadan geçersen aynen geçerli kalırlar. Son karardan bu yana çıkan KAP haberine ve gelişmeye bak. Vazgeçtiğin emri cancel'a yaz; fiyatını, miktarını değiştireceğin emri orders'a yeniden yaz (eskisinin yerine geçer); daha iyi bir hisse bulduysan ekle.`,
     close: 'Kapanışa az kaldı (kapanış seansı 18:00–18:10). Olağan olan pozisyonları taşımaktır; yalnızca alış nedeni bozulanı kapat. Emirlerin şimdiki fiyattan hemen gerçekleşir.',
   }[kind];
@@ -559,6 +571,9 @@ ${d.positions.length ? d.positions.map(p => `- ${p.symbol}: ${p.lots} lot · öz
 BEKLEYEN EMİRLER (paraları henüz harcanmadı, nakit hesabında bunları düş):
 ${d.waiting || '(yok)'}
 
+KURDUĞUN FİYAT ALARMLARI:
+${d.alarms || '(yok)'}
+${d.looks ? `\nBUGÜN EKRANDA GÖRDÜKLERİN (yeniden eskiye):\n${d.looks}\n` : ''}
 ELDEKİLERİN VE BEKLEYEN EMİRLERİN DOSYALARI:
 ${d.files || '(yok)'}
 
@@ -715,6 +730,8 @@ function goalText(st, equity) {
 async function loadState(b, ctx) {
   const universe = await fetchUniverse(b, ctx);
   if (!universe.length) throw new Error('BIST hisse listesi alınamadı');
+  // What the robot sees on the Markets page is newer than the table; a price far off it is not believed.
+  for (const u of universe) { const p = Number(((ctx && ctx.livePrices) || {})['BIST:' + u.symbol]); if (p > 0 && u.price > 0 && Math.abs(p / u.price - 1) < 0.12) u.price = p; }
   const market = await fetchMarket(b, ctx);
   const pf = await ensureCash(b, ctx);
   const journal = await readNote(b, ctx, JOURNAL_TITLE);
@@ -753,6 +770,41 @@ const orderLine = (stamp, o, forDay) => {
   const sell = String(o.side || '').toUpperCase() === 'SELL';
   return `${stamp} · EMİR · ${sell ? 'SAT' : 'AL'} · ${bare(o.symbol)} · %${sell ? (Number(o.sell_pct) || 100) : (Number(o.budget_pct) || 10)}${!sell && Number(o.limit) > 0 ? ' · en fazla ' + tl(Number(o.limit)) : ''}${o.stop !== undefined && o.stop !== null && o.stop !== '' && Number(o.stop) >= 0 ? ' · stop ' + tl(Number(o.stop)) : ''}${Number(o.target) > 0 ? ' · hedef ' + tl(Number(o.target)) : ''} · için ${forDay} · ${clean(o.reason, 140)}`;
 };
+// Price alarms the AI set for itself; every answer that has a list replaces the earlier one.
+function alarmsOf(lines) {
+  const first = lines.filter(isFresh).find(l => / · ALARM( YOK)? · /.test(l));
+  if (!first || / · ALARM YOK · /.test(first)) return [];
+  return lines.filter(l => l.startsWith(first.slice(0, 16)) && / · ALARM · /.test(l)).map(l => ({ symbol: (l.match(/ · ALARM · ([A-Z0-9]+)/) || [])[1], below: num(l, 'altı') || 0, above: num(l, 'üstü') || 0, why: l.split(' · ').slice(-1)[0], line: l }));
+}
+function alarmLines(stamp, given, prices) {
+  if (!Array.isArray(given)) return [];
+  const seen = new Set(), rows = given.map(x => ({ ...x, symbol: bare(x && x.symbol) })).filter(x => prices[x.symbol] > 0 && (Number(x.below) > 0 || Number(x.above) > 0) && !seen.has(x.symbol) && seen.add(x.symbol)).slice(0, 12)
+    .map(x => `${stamp} · ALARM · ${x.symbol}${Number(x.below) > 0 ? ' · altı ' + tl(Number(x.below)) : ''}${Number(x.above) > 0 ? ' · üstü ' + tl(Number(x.above)) : ''} · ${clean(x.why, 160)}`);
+  return rows.length ? rows : [`${stamp} · ALARM YOK · -`];
+}
+// Everything the price can reach: stops, targets, waiting orders and alarms. The live watch compares it with the screen.
+// tekrar_bak: minutes until the AI wants to look again; 0 = done for today. Alarms, stops, targets and orders still call it back.
+function setAway(minutes) {
+  const m = minutes === null || minutes === undefined || minutes === '' ? NaN : Number(minutes);
+  memory.awayUntil = !(m >= 0) ? 0 : Date.now() + (m === 0 ? 720 : Math.min(480, Math.max(5, m))) * 60000;
+  return !(m >= 0) ? '' : m === 0 ? 'bugünlük bakmayacağım' : `${Math.min(480, Math.max(5, Math.round(m)))} dk sonra bakacağım`;
+}
+function setLevels(st, prices) {
+  memory.levels = [...positionView(st, prices).flatMap(p => [p.stop ? { symbol: p.symbol, below: p.stop } : null, p.target ? { symbol: p.symbol, above: p.target } : null]),
+    ...openOrders(st).filter(o => o.limit > 0 && o.forDay <= isoDay()).map(o => ({ symbol: o.symbol, below: o.limit })), ...alarmsOf(st.journal.lines)].filter(Boolean);
+}
+// live: the prices on the Markets page ("BIST:THYAO" → "298.5"). Returns what was reached; the same level counts once in 5 minutes.
+function priceHit(live) {
+  if (phase() !== 'session') return '';
+  for (const l of memory.levels || []) {
+    const p = Number(live['BIST:' + l.symbol]), hit = p > 0 && ((l.below > 0 && p <= l.below) || (l.above > 0 && p >= l.above));
+    const key = [l.symbol, l.below || 0, l.above || 0].join('|');
+    if (!hit || Date.now() - (memory.hits[key] || 0) < 5 * 60000) continue;
+    memory.hits[key] = Date.now();
+    return `${l.symbol} ${tl(p)}`;
+  }
+  return '';
+}
 // Today's first traded price per share. Quotes can lag the open, so an order given before it is filled at the real opening price.
 async function openPrices(b, symbols) {
   const rows = symbols.length ? await b.eval(`(async () => {
@@ -964,14 +1016,14 @@ async function decide(b, ctx, st, kind, extra = {}) {
   // Trades, orders and adjustments in full, but only the last two market comments (the AI used to copy its own).
   let comments = 0, searches = 0;
   const freshLines = st.journal.lines.filter(isFresh), lastCandidates = (freshLines.find(l => / · ADAY · /.test(l)) || '').slice(0, 16);
-  const recent = freshLines.filter(l => !/ · (İZLEME|ADAY) · /.test(l) && (!/ · KARAR · /.test(l) || ++comments <= 2) && (!/ · ARAMA · /.test(l) || ++searches <= 3)).slice(0, 40);
-  const waiting = openOrders(st), files = await research(b, ctx, [...new Set([...held, ...waiting.map(o => o.symbol)])], prices);
+  const recent = freshLines.filter(l => !/ · (İZLEME|ADAY|ALARM|ALARM YOK) · /.test(l) && (!/ · KARAR · /.test(l) || ++comments <= 2) && (!/ · ARAMA · /.test(l) || ++searches <= 3)).slice(0, 40);
+  const alarms = alarmsOf(st.journal.lines), waiting = openOrders(st), files = await research(b, ctx, [...new Set([...held, ...waiting.map(o => o.symbol)])], prices);
   const maxRounds = kind === 'night' ? NIGHT_ROUNDS : TOOL_ROUNDS;
   // Looking around is part of the job even when fully invested: the day's first review and the evening analysis must research.
   const mustResearch = kind === 'night' || (kind === 'session' && !st.entries.some(e => e.kind === 'decision' && e.day === today && /· seans içi ·/.test(e.line)));
   const data = {
     mustResearch, maxRounds, files: Object.keys(files).map(s => fileText(s, files[s], held.has(s))).join('\n'),
-    waiting: waiting.map(o => `- ${o.line}`).join('\n'),
+    waiting: waiting.map(o => `- ${o.line}`).join('\n'), alarms: alarms.map(a => `- ${a.line}`).join('\n'), looks: (memory.looks || []).slice(0, 4).join('\n'),
     now: `${today} ${clock().hhmm}`, strategy: st.strategy, cash: st.pf.cash.value, equity: equityOf(st, prices), goal: goalText(st, equityOf(st, prices)),
     candidates: lastCandidates ? freshLines.filter(l => / · ADAY · /.test(l) && l.startsWith(lastCandidates)).join('\n') : '',
     positions, recent, index: index.view, dataNote, sales: afterSales(st, prices), watch: watchNow,
@@ -1036,7 +1088,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
       talk.push({ role: 'assistant', content: JSON.stringify(ai) }, { role: 'user', content: resultsPrompt({ round, missing, first: mustResearch && round === 1, results: results.join('\n\n').slice(0, Math.max(8000, Math.min(75000, Math.floor((320000 - Buffer.byteLength(JSON.stringify(talk))) / 1.3)))), left: maxRounds - round, gaps: thesisGaps(ai), cash: data.cash, equity: data.equity }) });
       const next = await askAI(b, talk, 20000, 'medium'); // 'high' ran into the length limit in 2 of 8 trials (2026-12-23)
       // The watchlist and levels of an earlier answer stay unless a later one gives its own.
-      ai = { ...next.data, watchlist: list(next.data.watchlist).length ? next.data.watchlist : ai.watchlist, candidates: Array.isArray(next.data.candidates) ? next.data.candidates : ai.candidates, levels: [...list(next.data.levels), ...list(ai.levels)], adjust: [...list(next.data.adjust), ...list(ai.adjust)], strategy: next.data.strategy || ai.strategy };
+      ai = { ...next.data, watchlist: list(next.data.watchlist).length ? next.data.watchlist : ai.watchlist, candidates: Array.isArray(next.data.candidates) ? next.data.candidates : ai.candidates, alarms: Array.isArray(next.data.alarms) ? next.data.alarms : ai.alarms, levels: [...list(next.data.levels), ...list(ai.levels)], adjust: [...list(next.data.adjust), ...list(ai.adjust)], strategy: next.data.strategy || ai.strategy };
       provider = next.provider;
     }
   } catch (e) { blocked.push('araştırma yarıda kaldı (' + clean(e.message, 80) + ')'); if (!ai.market_view) throw e; ai.orders = []; }
@@ -1078,13 +1130,15 @@ async function decide(b, ctx, st, kind, extra = {}) {
   // Selling is the AI's call; what it says has changed is kept for the diary.
   const changes = orders.filter(o => !isBuy(o) && String(o.changed_now || '').trim()).map(o => `DEĞİŞEN · ${sym(o.symbol)} · ${clean(o.changed_before, 160)} → ${clean(o.changed_now, 200)}`);
   const stamp = `${today} ${clock().hhmm}`;
-  const label = { preopen: 'açılış seansı', session: 'seans içi', trigger: 'tetik: ' + clean(extra.trigger, 300), close: 'kapanış', night: 'akşam analizi · için ' + extra.forDay, recheck: 'emir kontrolü · için ' + extra.forDay }[kind];
+  const label = { preopen: 'açılış seansı', session: 'seans içi', trigger: 'tetik: ' + clean(extra.trigger, 300), look: 'tetik: ' + clean(extra.trigger, 300), close: 'kapanış', night: 'akşam analizi · için ' + extra.forDay, recheck: 'emir kontrolü · için ' + extra.forDay }[kind];
   const head = [`${stamp} · KARAR · ${provider} · ${label} · ${clean(ai.market_view, 240)}`];
   if (!st.strategy && ai.strategy) {
     await writeNote(b, ctx, STRATEGY_TITLE, [`${stamp} · ${provider} · ilk strateji · ${STRATEGY_VERSION}`, '', ...String(ai.strategy).split('\n')]);
     st.strategy = String(ai.strategy);
   }
   for (const x of list(ai.cancel)) { const c = sym(x && typeof x === 'object' ? x.symbol : x); if (waiting.some(o => o.symbol === c) && !orders.some(o => sym(o.symbol) === c)) head.unshift(`${stamp} · EMİR İPTAL · ${c} · ${clean(x.reason, 160)}`); }
+  head.unshift(...alarmLines(stamp, ai.alarms, prices));
+  if (phase() === 'session') setAway(ai.tekrar_bak);
   // A new top price for a waiting order; share, size, stop and target stay as ordered.
   for (const x of list(ai.raise)) {
     const o = x && waiting.find(q => q.side === 'AL' && q.symbol === sym(x.symbol)), top = Number(x && x.limit);
@@ -1116,7 +1170,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
     head.unshift(`${stamp} · AYAR · ${p.symbol} · stop ${tl(stop)} · hedef ${tl(target)} · ${clean(a.reason, 120)}`);
   }
   const universe = new Set(st.universe.map(u => u.symbol));
-  const watch = [...new Set([...list(ai.candidates).map(x => x && x.symbol), ...list(ai.watchlist)])].map(sym).filter(s => universe.has(s)).slice(0, 12);
+  const watch = [...new Set([...(Array.isArray(ai.alarms) ? ai.alarms : alarms).map(x => x && x.symbol), ...list(ai.candidates).map(x => x && x.symbol), ...list(ai.watchlist)])].map(sym).filter(s => universe.has(s)).slice(0, 16);
   const levels = (Array.isArray(ai.levels) ? ai.levels : []).map(l => ({ symbol: sym(l.symbol), support: (l.support || []).map(Number), resistance: (l.resistance || []).map(Number) }))
     .filter(l => universe.has(l.symbol) && prices[l.symbol] > 0)
     // Sanity: support below and resistance above the price, within ±30%.
@@ -1230,6 +1284,49 @@ async function reflect(b, ctx, st) {
   return `strateji ${updated ? 'güncellendi' : 'yazıldı'} (${provider})`;
 }
 
+// A short look at the screen: live prices of what it holds, waits for and follows. No research; it only says whether to act now.
+async function glance(b, ctx, st, prices) {
+  const positions = positionView(st, prices), waiting = openOrders(st), alarms = alarmsOf(st.journal.lines), watch = await readWatch(b, ctx);
+  const lines = st.journal.lines.filter(isFresh), first = (lines.find(l => / · ADAY · /.test(l)) || '').slice(0, 16), wanted = first ? lines.filter(l => l.startsWith(first) && / · ADAY · /.test(l)) : [];
+  const symbols = [...new Set([...positions.map(p => p.symbol), ...waiting.map(o => o.symbol), ...alarms.map(a => a.symbol), ...watch])].filter(x => prices[x] > 0).slice(0, 20);
+  if (!symbols.length) return null;
+  const intraday = await intradayTable(b, symbols);
+  const { data: ai, provider } = await askAI(b, [{ role: 'system', content: `Sen Parapil'in sanal BIST trader'ısın; seans açık ve ekranın başındasın, bir insan gibi canlı fiyatları izliyorsun. Bu kısa bir bakış: işlem yapılmaz, yalnız şimdi harekete geçmek gerekip gerekmediğine karar verirsin. Çoğu bakışta doğru yanıt beklemektir; küçük oynamalar için harekete geçme. Beklediğin fiyat geldiyse, elindeki hissede tezi bozan ya da satmayı gerektiren bir hareket varsa ya da kaçırmak istemediğin bir fırsat görüyorsan harekete geç de: hemen ardından dosyaya, grafiğe ve kurum hareketlerine bakıp gerçek kararını vereceksin. Yalnız verilen sayıları kullan. Yanıtın tek bir JSON nesnesi olsun, metinler Türkçe.` },
+    { role: 'user', content: `Saat ${clock().hhmm} (seans 10:00-18:00) · nakit ${tl(st.pf.cash.value)} ₺ · özsermaye ${tl(equityOf(st, prices))} ₺
+
+ELİNDEKİLER:
+${positions.map(p => `- ${p.symbol}: ${p.lots} lot · maliyet ${p.cost} · şimdi ${p.price} · K/Z %${p.pnlPct} · stop ${p.stop || '-'} · hedef ${p.target || '-'}${p.why ? ' · ' + p.why : ''}`).join('\n') || '(yok)'}
+
+BEKLEYEN EMİRLER:
+${waiting.map(o => `- ${o.line} · şimdi ${prices[o.symbol]}`).join('\n') || '(yok)'}
+
+ALMAYI DÜŞÜNDÜKLERİN:
+${wanted.map(l => `- ${l.split(' · ').slice(2).join(' · ')} · şimdi ${prices[(l.match(/ · ADAY · ([A-Z0-9]+)/) || [])[1]]}`).join('\n') || '(yok)'}
+
+FİYAT ALARMLARIN:
+${alarms.map(a => `- ${a.line.split(' · ').slice(2).join(' · ')} · şimdi ${prices[a.symbol]}`).join('\n') || '(yok)'}
+
+EKRANDAKİ FİYATLAR: ${symbols.map(x => `${x} ${prices[x]}`).join(' · ')}
+GÜN İÇİ (15 dakikalık mumlar) — acilis, yuksek, dusuk, son, gun=açılıştan beri %, s1=son 1 saat %, konum=gün aralığındaki yer %, ort=ortalama fiyat, ortUstu=son ortalamanın üstünde:
+${intraday || '(henüz yok)'}
+
+BUGÜN ÖNCEKİ BAKIŞLARIN (yeniden eskiye):
+${(memory.looks || []).slice(0, 6).join('\n') || '(ilk bakış)'}
+
+JSON: {"gozlem": "ekranda ne görüyorum, neyi bekliyorum; sayılarla 1-2 cümle", "karar": "bekle | harekete geç", "hisseler": ["yalnız harekete geçilecekler"], "neden": "harekete geçiyorsan ne yapmayı düşünüyorsun, tek cümle", "tekrar_bak": 30, "alarms": [{"symbol": "SAHOL", "below": 92.5, "above": 101, "why": "…"}]}
+tekrar_bak: kaç dakika sonra yeniden bakacaksın; kararı sen ver. Fiyat beklediğin yere yakınsa 5-15, hedef uzak ve yapacak iş yoksa saatler, bugün gerek yoksa 0. Sen yokken alarm, stop ve hedeflerin seni geri çağırır.
+alarms: yalnız değiştirmek istiyorsan yaz; TAM liste (en fazla 12).` }], 4000, 'low');
+  const act = /harekete/i.test(String(ai.karar || '')) && Array.isArray(ai.hisseler) ? ai.hisseler.map(bare).filter(x => prices[x] > 0).slice(0, 4) : [];
+  const back = act.length ? (memory.awayUntil = 0, '') : setAway(ai.tekrar_bak);
+  const stamp = `${isoDay()} ${clock().hhmm}`, line = `${stamp} · ${act.length ? 'HAREKETE GEÇİYORUM: ' + act.join(', ') : 'BEKLİYORUM'} · ${clean(ai.gozlem, 400)}${act.length && ai.neden ? ' · ' + clean(ai.neden, 200) : ''}${back ? ' · ' + back : ''} · ${provider}`;
+  memory.looks = [line, ...(memory.looks || [])].slice(0, 12);
+  return { line, act, why: clean(ai.neden || ai.gozlem, 200), alarms: alarmLines(stamp, ai.alarms, prices) };
+}
+async function saveLook(b, ctx, line) {
+  const note = await readNote(b, ctx, WATCH_NOTE);
+  await writeNote(b, ctx, WATCH_NOTE, [line, ...note.lines].slice(0, 250));
+}
+
 // Next session day: today before the open on a weekday, otherwise the next weekday.
 // (Holidays: orders stay valid for 3 days, so they fill on the next real session.)
 function nextSessionDay(c = clock()) {
@@ -1288,15 +1385,35 @@ async function tick(b, ctx) {
     const reviews = st.entries.filter(e => e.kind === 'decision' && e.day === today && /· (seans içi|kapanış) ·/.test(e.line));
     const lastReview = reviews.length ? Math.max(...reviews.map(e => toMin(e.time))) : -1;
     let kind = null;
-    if (c.minutes >= 17 * 60 + 35) { if (c.minutes <= 17 * 60 + 58 && !reviews.some(e => /· kapanış ·/.test(e.line))) kind = 'close'; }
+    const away = Date.now() < memory.awayUntil; // it left the screen on its own decision
+    if (away) kind = null;
+    else if (c.minutes >= 17 * 60 + 35) { if (c.minutes <= 17 * 60 + 58 && !reviews.some(e => /· kapanış ·/.test(e.line))) kind = 'close'; }
     else if (c.minutes >= 10 * 60 + 15 && (lastReview < 0 || c.minutes - lastReview >= SESSION_REVIEW_MIN)) kind = 'session';
     // A share that opened above its order's limit: the AI is asked at once, once a day per share, whether it still wants it.
     const ask = above.filter(([o]) => !st.entries.some(e => e.kind === 'decision' && e.day === today && /· tetik: /.test(e.line) && e.line.includes(o.symbol + ' ')));
     let trigger = '';
     if (!kind && ask.length && Date.now() - (memory.reviewTriedAt || 0) >= 15 * 60000) { kind = 'trigger'; trigger = ask.map(([o, p, now]) => `${o.symbol} ${tl(p)} ₺ (emrin en fazla ${tl(o.limit)}, şimdi ${tl(now)}${o.target ? ', hedefin ' + tl(o.target) : ''})`).join('; '); }
+    // An alarm price the AI set has come: it is asked at once (once per alarm).
+    const rung = alarmsOf(st.journal.lines).filter(a => !memory.alarmed[a.line] && ((a.below && prices[a.symbol] <= a.below) || (a.above && prices[a.symbol] >= a.above)));
+    let urgent = false, look = null;
+    if (!kind && rung.length && c.minutes >= 10 * 60 + 2) {
+      kind = 'look'; urgent = true;
+      trigger = `alarm fiyatın geldi: ${rung.map(a => `${a.symbol} şimdi ${tl(prices[a.symbol])} ₺ (${a.below && prices[a.symbol] <= a.below ? 'altı ' + tl(a.below) : 'üstü ' + tl(a.above)}; notun: ${a.why})`).join('; ')}.`;
+      rung.forEach(a => { memory.alarmed[a.line] = true; });
+    }
+    // The short look at the screen, between the full reviews.
+    if (!kind && !DRY && !away && c.minutes >= 10 * 60 + 2 && Date.now() - memory.glanceAt >= (GLANCE_MIN - 1) * 60000 && Date.now() - (memory.reviewTriedAt || 0) >= 10 * 60000 && memory.calls < CALLS_FOR_GLANCES) {
+      memory.glanceAt = Date.now();
+      look = await glance(b, ctx, st, prices).catch(() => null); // a missed look is not worth stopping the tick
+      if (look) {
+        await saveLook(b, ctx, look.line);
+        if (look.alarms.length) await save(look.alarms);
+        if (look.act.length) { kind = 'look'; urgent = true; trigger = `ekrana baktın ve ${look.act.join(', ')} için harekete geçmek istedin: ${look.why}.`; }
+      }
+    }
     let chart = 'ok', review = '';
     // A failed AI call (quota, outage) is retried after 15 minutes, not on every 5-minute tick.
-    if (kind && Date.now() - (memory.reviewTriedAt || 0) < 15 * 60000) kind = null;
+    if (kind && !urgent && Date.now() - (memory.reviewTriedAt || 0) < 15 * 60000) kind = null;
     if (DRY) kind = kind || 'session';
     if (kind) {
       memory.reviewTriedAt = Date.now();
@@ -1314,7 +1431,8 @@ async function tick(b, ctx) {
       st.pf = await readPortfolio(b, ctx);
       chart = await refreshChart(b, ctx, st, d.prices, d);
     } else if (notes.length) chart = await refreshChart(b, ctx, st, prices, null);
-    return `seans · ${notes.length ? notes.join(', ') : 'işlem yok'}${held.length ? ' · bekleyen emir: ' + held.join('; ') : ''}${review}${chart === 'ok' ? '' : ' · grafik: ' + chart} · ${summary()}`;
+    setLevels(st, prices);
+    return `seans · ${notes.length ? notes.join(', ') : 'işlem yok'}${held.length ? ' · bekleyen emir: ' + held.join('; ') : ''}${look ? ' · bakış: ' + look.line.split(' · ').slice(1, 3).join(' · ') : ''}${review}${chart === 'ok' ? '' : ' · grafik: ' + chart} · ${summary()}`;
   }
 
   // Closed. Weekly reflection first (Friday evening or the weekend), or a first strategy when there is none.
@@ -1351,5 +1469,5 @@ async function tick(b, ctx) {
 
 module.exports = {
   traderStep: { name: 'Sanal trader (yapay zekâ)', run: tick },
-  traderTick: tick, analyse, parseJournal, phase, decide, execute, openOrders, orderLine, positionView, fileText, profitGap, thesisLine, thesisGap, kapGap, balanceText, diaryEntry, isFresh, SYSTEM,
+  traderTick: tick, traderHit: priceHit, alarmsOf, alarmLines, glance, analyse, parseJournal, phase, decide, execute, openOrders, orderLine, positionView, fileText, profitGap, thesisLine, thesisGap, kapGap, balanceText, diaryEntry, isFresh, SYSTEM,
 };

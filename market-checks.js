@@ -79,7 +79,10 @@ async function liveWatch(b, ctx) {
       if (Math.random() < 0.4) await clickRange(b, ['1D', '1W', '1M', '1D'][Math.floor(Math.random() * 4)]);
     }
     // Virtual trader: pre-open orders, fills, stops and hourly AI reviews (it decides what is due itself).
-    if (ctx.traderTick && Date.now() - lastTrader > 5 * 60000) {
+    // It watches the live prices like a person: a level it set (alarm, order price, stop, target) wakes it at once.
+    ctx.livePrices = snap.state === 'live' ? snap.prices : {};
+    const reached = ctx.traderHit && snap.state === 'live' ? ctx.traderHit(snap.prices) : '';
+    if (ctx.traderTick && (reached || Date.now() - lastTrader > 5 * 60000)) {
       lastTrader = Date.now();
       const note = await ctx.traderTick(b, ctx).catch(error => { report('trader:' + error.message.slice(0, 40), 'Sanal trader: ' + error.message); return ''; });
       if (note && note !== lastTraderNote) { traderNotes.push(note); lastTraderNote = note; }

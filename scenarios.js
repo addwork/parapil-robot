@@ -6,7 +6,7 @@ const { sleep } = require('./driver');
 const { liveWatch, closedMarketCheck } = require('./market-checks');
 const { featureSteps } = require('./site-features');
 const { lifeSteps } = require('./life');
-const { traderStep, traderTick } = require('./trader');
+const { traderStep, traderTick, traderHit } = require('./trader');
 
 // Open the login page and make sure it is really there. A network hiccup, a server error or an empty answer is
 // tried again (2026-12-15/16); the last error says what the page showed. Returns 'form' or 'session' (already signed in).
@@ -146,7 +146,7 @@ function plan(mode = 'rutin') {
     const hourlyTour = ctx => async (b, report) => {
       for (const step of siteSteps().filter(s => s !== traderStep)) await step.run(b, ctx).catch(error => report('tour:' + step.name, step.name + ' başarısız: ' + error.message));
     };
-    return [loginStep, { name: 'Canlı izleme', run: (b, ctx) => liveWatch(b, { ...ctx, hourlyTour: hourlyTour(ctx), traderTick }) }];
+    return [loginStep, { name: 'Canlı izleme', run: (b, ctx) => liveWatch(b, { ...ctx, hourlyTour: hourlyTour(ctx), traderTick, traderHit }) }];
   }
   const steps = [loginStep, ...siteSteps(), { name: 'Piyasalar rutini', run: marketsRoutine }];
   if (mode === 'kapali') steps.splice(steps.length - 1, 0, { name: 'Kapalı piyasa kontrolü', run: closedMarketCheck });
