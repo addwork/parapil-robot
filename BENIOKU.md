@@ -50,7 +50,7 @@ noktası üzerinden Gemini'ye sorar; Gemini yanıt vermezse veya bozuk yanıt ve
   yok: hangi hisse (borsadaki hepsi), kaç hisse, ne kadar para, stop koyup koymamak, zararda ekleme (ortalama düşürme) ve satış yapay zekânın kararı.
   Trader 2026-12-29 17:56'da sıfır hisseyle yeniden başlatıldı; `FRESH_FROM` öncesindeki emir ve kayıtlar kullanılmaz.
 - **Açılış emirleri:** asıl karar seans kapalıyken verilir (akşam 18:15 sonrası, 8 araştırma adımına kadar). Emir "en fazla 51 TL" gibi bir üst fiyat taşıyabilir;
-  açılış fiyatı uygunsa oradan, değilse gün içinde o fiyata inince alınır, inmezse gün sonunda düşer. 09:00 turunda gece çıkan habere göre emir
+  açılış fiyatı uygunsa oradan, üstünde açılırsa yapay zekâya hemen sorulur: o fiyattan alır, bekler ya da vazgeçer. Üst fiyat yazmak zorunlu değildir. 09:00 turunda gece çıkan habere göre emir
   değiştirilir ya da iptal edilir (`EMİR İPTAL`).
 - **Kalan korumalar (sınır değil, hata önleme):** yalnız eldeki nakit; dosyası okunmamış, KAP'ına bakılmamış ya da nedeni yazılmamış hisse alınmaz; uydurma sayı
   kabul edilmez; defter okunamazsa işlem yapılmaz.

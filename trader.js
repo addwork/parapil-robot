@@ -518,15 +518,18 @@ Yalnızca verilen sayıları kullan; veri uydurma. Yanıtın tek bir JSON nesnes
 const FINAL = `B) SON KARAR:
 {"market_view": "piyasa hakkında 1-2 cümle",
  "research_notes": [{"symbol": "ASELS", "verdict": "al | izle | geç", "note": "EN önemli neden, sayıyla, tek cümle"}],
- "orders": [{"symbol": "ASELS", "side": "BUY", "budget_pct": 30, "limit": 402.5, "stop": 0, "target": 450, "horizon_days": 90, "technical": "sayılarla teknik kanıt", "fundamentals": "sayılarla bilanço ve değerleme kanıtı", "story": "hikâye", "timing": "neden yakında yükselecek: işaretler, tetik ve şimdiye kadar ne kadar yükseldiği, sayıyla", "solid": "neden batmaz, sayıyla", "kap": "KAP kontrolün: sorun var mı, tarihiyle", "plan": "alım notun, birinci ağızdan 2-4 cümle", "against": "alıma karşı en güçlü kanıt", "target_math": "hedefin hesabı", "exit_if": "tezi bozacak olay", "reason": "tek cümle özet"},
+ "orders": [{"symbol": "ASELS", "side": "BUY", "budget_pct": 30, "limit": 0, "stop": 0, "target": 450, "horizon_days": 90, "technical": "sayılarla teknik kanıt", "fundamentals": "sayılarla bilanço ve değerleme kanıtı", "story": "hikâye", "timing": "neden yakında yükselecek: işaretler, tetik ve şimdiye kadar ne kadar yükseldiği, sayıyla", "solid": "neden batmaz, sayıyla", "kap": "KAP kontrolün: sorun var mı, tarihiyle", "plan": "alım notun, birinci ağızdan 2-4 cümle", "against": "alıma karşı en güçlü kanıt", "target_math": "hedefin hesabı", "exit_if": "tezi bozacak olay", "reason": "tek cümle özet"},
             {"symbol": "THYAO", "side": "SELL", "sell_pct": 100, "replaced_by": "yerine alacağın hisse, yoksa boş", "changed_before": "tezini yazarkenki durum, sayıyla", "changed_now": "bugün değişen durum, yeni sayıyla", "reason": "kısa gerekçe"}],
  "adjust": [{"symbol": "TOASO", "stop": 280, "target": 350, "horizon_days": 90, "technical": "…", "fundamentals": "…", "story": "…", "timing": "…", "solid": "…", "kap": "…", "plan": "…", "against": "…", "target_math": "…", "exit_if": "…", "reason": "…"}],
+ "raise": [{"symbol": "SAHOL", "limit": 0, "reason": "bu fiyattan da neden alırım, hedefe göre kalan kazanç"}],
  "cancel": [{"symbol": "SAHOL", "reason": "bekleyen emirden neden vazgeçtin"}],
  "candidates": [{"symbol": "TAVHL", "why": "neden beğendim, sayıyla", "trigger": "ne olursa alırım"}],
  "watchlist": ["ALARK", "TAVHL"],
  "levels": [{"symbol": "ALARK", "support": [98.5, 95], "resistance": [104, 110]}],
  "strategy": "yalnızca strateji defterin yoksa: ilk stratejin (kurallar, risk, ne zaman alır/satarsın), en fazla 1500 karakter"}`;
-const FINAL_RULES = `limit: bu hisseye ödeyeceğin EN YÜKSEK fiyat (0 = fiyat ne olursa olsun al). Açılış ya da gün içindeki fiyat limitin üstündeyse emir o gün boyunca bekler, fiyat limite inerse alınır; inmezse gün sonunda düşer.
+const FINAL_RULES = `limit İSTEĞE BAĞLI: 0 = açılış fiyatı ne olursa olsun al. Hedefin çok yukarıdaysa birkaç lira pahalı açılması önemli değildir: 50 TL'lik hisseye 100 TL hedefin varsa 60'tan da alabilirsin. Yalnız belli bir fiyatın üstünde GERÇEKTEN istemiyorsan limit yaz.
+Hisse limitinin üstünde açılırsa sana hemen yeniden sorulur; o fiyattan alıp almayacağına yine sen karar verirsin.
+raise: bekleyen emrin üst fiyatını değiştirir (limit 0 = şimdiki fiyattan al); tezini yeniden yazman gerekmez.
 budget_pct özsermayenin yüzdesidir (100'e kadar), sell_pct pozisyonun yüzdesi (100 = tamamı). Elindeki hisseye BUY yazarsan ekleme olur. adjust'ta target 0 = hedef yok, stop 0 = stop yok; tez
 bölümlerini yalnız tez yazacak ya da yeni bilgiyle güncelleyeceksen ekle. orders ve adjust boş olabilir; işlem yapmıyorsan market_view içinde nedenini yaz.
 research_notes'a incelediğin HER hisseyi yaz. candidates: beğenip henüz almadığın hisselerin TAM listesi (en fazla 6); listeden çıkardığının nedenini research_notes'a yaz. watchlist: yükselişini beklediğin ve yakından izlemek istediğin hisselerin TAM listesi (en fazla 12; eldekiler otomatik eklenir).
@@ -536,7 +539,7 @@ function decisionPrompt(kind, d) {
   const intro = {
     preopen: 'Açılış seansı (emir toplama). Emirlerin seans açılınca açılış fiyatından gerçekleşir; fiyatlar dünkü kapanıştır.',
     session: `Seans içi değerlendirme (yaklaşık ${SESSION_REVIEW_MIN} dakikada bir). Emirlerin şimdiki fiyattan hemen gerçekleşir. Önce elindekilere bak: alış nedenleri hâlâ geçerli mi? Geçerliyse taşı. Sonra araçlarınla yükselişi yakında başlayacak yeni bir hisse ara; bulamazsan bekle.`,
-    trigger: `ANLIK TETİK — saatlik değerlendirmeyi beklemeden sana soruluyor: ${d.trigger}. Gerekirse hemen işlem yap; gerekmiyorsa hiçbir şey yapmamak da geçerli. Emirlerin şimdiki fiyattan gerçekleşir.`,
+    trigger: `ALMAK İSTEDİĞİN HİSSE YAZDIĞIN FİYATIN ÜSTÜNDE: ${d.trigger}. Bu fiyattan da alır mısın? Karar senin: hedefine göre kalan kazanç hâlâ iyiyse ve o fiyata inmesini beklemiyorsan raise ile limiti kaldır (0) ya da yükselt; inmesini bekleyeceksen hiçbir şey yazma; vazgeçtiysen cancel yaz.`,
     night: `Akşam analizi (piyasa kapalı). Günün kapanış verileriyle karar ver; emirlerin ${d.forDay} seansı başlamadan girilir ve açılışta gerçekleşir. Acelen yok, araştırma adımlarını rahatça kullan. Asıl alım kararını şimdi ver: "bu hisse şu an 50 TL, ucuz; yarın açılışta en fazla 51 TL'den alırım" (limit: 51). Elindekilerin alış nedeni sürüyor mu?`,
     recheck: `Emir kontrolü (piyasa kapalı). ${d.forDay} açılışı için emirlerin aşağıda BEKLEYEN EMİRLER'de; yazmadan geçersen aynen geçerli kalırlar. Son karardan bu yana çıkan KAP haberine ve gelişmeye bak. Vazgeçtiğin emri cancel'a yaz; fiyatını, miktarını değiştireceğin emri orders'a yeniden yaz (eskisinin yerine geçer); daha iyi bir hisse bulduysan ekle.`,
     close: 'Kapanışa az kaldı (kapanış seansı 18:00–18:10). Olağan olan pozisyonları taşımaktır; yalnızca alış nedeni bozulanı kapat. Emirlerin şimdiki fiyattan hemen gerçekleşir.',
@@ -1075,13 +1078,19 @@ async function decide(b, ctx, st, kind, extra = {}) {
   // Selling is the AI's call; what it says has changed is kept for the diary.
   const changes = orders.filter(o => !isBuy(o) && String(o.changed_now || '').trim()).map(o => `DEĞİŞEN · ${sym(o.symbol)} · ${clean(o.changed_before, 160)} → ${clean(o.changed_now, 200)}`);
   const stamp = `${today} ${clock().hhmm}`;
-  const label = { preopen: 'açılış seansı', session: 'seans içi', trigger: 'tetik: ' + clean(extra.trigger, 120), close: 'kapanış', night: 'akşam analizi · için ' + extra.forDay, recheck: 'emir kontrolü · için ' + extra.forDay }[kind];
+  const label = { preopen: 'açılış seansı', session: 'seans içi', trigger: 'tetik: ' + clean(extra.trigger, 300), close: 'kapanış', night: 'akşam analizi · için ' + extra.forDay, recheck: 'emir kontrolü · için ' + extra.forDay }[kind];
   const head = [`${stamp} · KARAR · ${provider} · ${label} · ${clean(ai.market_view, 240)}`];
   if (!st.strategy && ai.strategy) {
     await writeNote(b, ctx, STRATEGY_TITLE, [`${stamp} · ${provider} · ilk strateji · ${STRATEGY_VERSION}`, '', ...String(ai.strategy).split('\n')]);
     st.strategy = String(ai.strategy);
   }
   for (const x of list(ai.cancel)) { const c = sym(x && typeof x === 'object' ? x.symbol : x); if (waiting.some(o => o.symbol === c) && !orders.some(o => sym(o.symbol) === c)) head.unshift(`${stamp} · EMİR İPTAL · ${c} · ${clean(x.reason, 160)}`); }
+  // A new top price for a waiting order; share, size, stop and target stay as ordered.
+  for (const x of list(ai.raise)) {
+    const o = x && waiting.find(q => q.side === 'AL' && q.symbol === sym(x.symbol)), top = Number(x && x.limit);
+    if (!o || !(top >= 0) || top === o.limit || orders.some(q => sym(q.symbol) === o.symbol) || list(ai.cancel).some(q => sym(q && q.symbol) === o.symbol)) continue;
+    head.unshift(orderLine(stamp, { symbol: o.symbol, side: 'BUY', budget_pct: o.pct, limit: top, stop: o.stop, target: o.target, reason: x.reason || 'üst fiyat değişti' }, o.forDay < today ? today : o.forDay));
+  }
   if (steps.length) head.unshift(`${stamp} · ARAMA · ${clean(steps.join(' | '), 900)}`);
   for (const n of list(ai.research_notes).slice(0, 12).reverse()) if (n && opened.has(sym(n.symbol))) head.unshift(`${stamp} · ARAŞTIRMA · ${sym(n.symbol)} · ${clean(n.verdict, 12)} · ${clean(n.note, 260)}`);
   for (const x of list(ai.candidates).slice(0, 6).reverse()) if (x && known.has(sym(x.symbol)) && !orders.some(o => isBuy(o) && sym(o.symbol) === sym(x.symbol))) head.unshift(`${stamp} · ADAY · ${sym(x.symbol)} · ${clean(x.why, 220)} · tetik: ${clean(x.trigger, 140)}`);
@@ -1254,7 +1263,7 @@ async function tick(b, ctx) {
     st.entries = parseJournal(st.journal.lines);
   };
   if (ph === 'session') {
-    const lines = [], notes = [];
+    const lines = [], notes = [], above = [];
     // 1) Waiting orders. One given before the open is filled at the opening price; one with a limit waits all day for its price.
     const due = openOrders(st, today).filter(e => e.forDay <= today), early = e => e.day < today || toMin(e.time) < 10 * 60;
     const opens = await openPrices(b, [...new Set(due.filter(early).map(e => e.symbol))]), pending = [], held = [];
@@ -1264,7 +1273,7 @@ async function tick(b, ctx) {
       if (early(o) && !open && c.minutes < 10 * 60 + 45) { held.push(`${o.symbol} açılış fiyatı bekleniyor`); continue; }
       if (open && fits(open)) pending.push([o, open]);
       else if (now > 0 && fits(now)) pending.push([o, now]);
-      else held.push(`${o.symbol} en fazla ${tl(o.limit)} ₺, şimdi ${tl(now)} ₺`);
+      else if (now > 0) above.push([o, open || now, now]), held.push(`${o.symbol} en fazla ${tl(o.limit)} ₺, şimdi ${tl(now)} ₺`);
     }
     if (pending.length) {
       const r = await execute(b, ctx, st, pending.map(([o]) => ({ symbol: o.symbol, side: o.side === 'SAT' ? 'SELL' : 'BUY', budget_pct: o.pct, sell_pct: o.pct, stop: o.stop, target: o.target, reason: o.line.split(' · ').slice(-1)[0] })), { ...prices, ...Object.fromEntries(pending.map(([o, p]) => [o.symbol, p])) }, '(emir) ', 'emir');
@@ -1281,6 +1290,10 @@ async function tick(b, ctx) {
     let kind = null;
     if (c.minutes >= 17 * 60 + 35) { if (c.minutes <= 17 * 60 + 58 && !reviews.some(e => /· kapanış ·/.test(e.line))) kind = 'close'; }
     else if (c.minutes >= 10 * 60 + 15 && (lastReview < 0 || c.minutes - lastReview >= SESSION_REVIEW_MIN)) kind = 'session';
+    // A share that opened above its order's limit: the AI is asked at once, once a day per share, whether it still wants it.
+    const ask = above.filter(([o]) => !st.entries.some(e => e.kind === 'decision' && e.day === today && /· tetik: /.test(e.line) && e.line.includes(o.symbol + ' ')));
+    let trigger = '';
+    if (!kind && ask.length && Date.now() - (memory.reviewTriedAt || 0) >= 15 * 60000) { kind = 'trigger'; trigger = ask.map(([o, p, now]) => `${o.symbol} ${tl(p)} ₺ (emrin en fazla ${tl(o.limit)}, şimdi ${tl(now)}${o.target ? ', hedefin ' + tl(o.target) : ''})`).join('; '); }
     let chart = 'ok', review = '';
     // A failed AI call (quota, outage) is retried after 15 minutes, not on every 5-minute tick.
     if (kind && Date.now() - (memory.reviewTriedAt || 0) < 15 * 60000) kind = null;
@@ -1289,7 +1302,7 @@ async function tick(b, ctx) {
       memory.reviewTriedAt = Date.now();
       // A strategy from before the current rules is rewritten first, not after the close.
       if (isOutdated(st)) notes.push(await reflect(b, ctx, st));
-      const d = await decide(b, ctx, st, kind);
+      const d = await decide(b, ctx, st, kind, { trigger });
       // A buy with a limit under the present price waits for it the rest of the day.
       const later = d.orders.filter(o => String(o.side || '').toUpperCase() === 'BUY' && Number(o.limit) > 0 && d.prices[bare(o.symbol)] > Number(o.limit));
       const r = await execute(b, ctx, st, d.orders.filter(o => !later.includes(o)), d.prices, kind === 'close' ? 'kapanış · ' : 'seans içi · ', d.provider);
