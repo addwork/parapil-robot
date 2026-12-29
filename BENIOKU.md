@@ -53,7 +53,7 @@ noktası üzerinden Gemini'ye sorar; Gemini yanıt vermezse veya bozuk yanıt ve
   açılış fiyatı uygunsa oradan, üstünde açılırsa yapay zekâya hemen sorulur: o fiyattan alır, bekler ya da vazgeçer. Üst fiyat yazmak zorunlu değildir. 09:00 turunda gece çıkan habere göre emir
   değiştirilir ya da iptal edilir (`EMİR İPTAL`).
 - **Ekran başında:** seansta canlı fiyatlar 30 saniyede bir izlenir; yapay zekâ ekrana kısa bir bakış atar ("Canlı izleme (robot)" notu), bekler ya da harekete geçer.
-  Ne zaman döneceğini kendisi söyler (`tekrar_bak`; 0 = bugünlük bitti). Yokken stop, hedef, bekleyen emir ve kurduğu `ALARM` fiyatları çalışır; alarm gelince hemen sorulur.
+  Ne zaman döneceğini kendisi söyler (`tekrar_bak`; 0 = bugünlük bitti). Yokken stop, hedef, bekleyen emir ve kurduğu `ALARM` fiyatları çalışır; alarm gelince hemen sorulur. Almayı düşündüğü hissenin araştırması önceden bitirilip saklanır (tez notunda `HAZIR`); fiyat gelince yalnız yeni bir gelişme var mı diye bakılır.
 - **Kalan korumalar (sınır değil, hata önleme):** yalnız eldeki nakit; dosyası okunmamış, KAP'ına bakılmamış ya da nedeni yazılmamış hisse alınmaz; uydurma sayı
   kabul edilmez; defter okunamazsa işlem yapılmaz.
 - **KAP kontrolü:** site son 1 yılın bildirimlerinde sorun arar (`kap_sorun_taramasi_1_yil`); "ÖNEMLİ" işaretlileri tarihiyle değerlendirmeyen alım uygulanmaz.
