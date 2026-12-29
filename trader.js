@@ -24,9 +24,9 @@
 // What it buys or wants to buy lives in its own Markets watchlist ("Trader takip (robot)", made the active list)
 // with support/resistance lines and a long-position box per holding.
 //
-// Constitution the AI cannot change (it prevents mistakes, it is not a trading method): cash only; buys only among
-// the 300 most traded shares and only with a researched thesis; no buy below MIN_BUY_SHARE of equity; every buy has a stop and a stop never moves down;
-// no trade when the journal cannot be read.
+// The AI has no trading limits (user, 2026-12-29): which share, how much, how many, stop or none, adding to a loser and selling are its
+// calls. Only accident protection is fixed: cash only, known shares and prices, no buy without a read file, KAP news and a written
+// thesis, no invented figures, no trade when the journal cannot be read.
 //
 // Memory between runs lives on the site: notes "Trader defteri (robot)" (journal) and "Strateji defteri (robot)".
 'use strict';
@@ -42,24 +42,22 @@ const CAPITAL_TITLE = 'Sermaye (robot)';
 const JOURNAL_TITLE = 'Trader defteri (robot)';
 const STRATEGY_TITLE = 'Strateji defteri (robot)';
 const THESIS_TITLE = 'Yatırım tezleri (robot)';
-const MIN_STOP_PCT = 8;             // nearest stop allowed; 3 x ATR when that is wider, but never more than MAX_STOP_PCT
-const MAX_STOP_PCT = 15;
+const TABLE_ROWS = 300;             // shares printed in the prompt; the AI's own scans reach all of them
 const RESEARCH_MAX = 5;             // files opened per step
 const TOOL_ROUNDS = 5;              // steps the AI may take with the site's tools before its final decision
 const TOOLS_PER_ROUND = 8;
-// Only account realism is fixed; how to trade is the AI's call (2026-12-10).
-const LIMITS = { positions: 10, positionShare: 1, ordersPerDecision: 6, buysPerDay: 20 };
-const MIN_BUY_SHARE = 0.05;         // smaller buys only fill position slots (1-lot buys blocked real ones, 2026-12-22)
 const COMMISSION = 0.002;          // per side, like a retail broker: buys cost +0,2%, sells pay −0,2%
 const MONTHLY_TARGET_PCT = 10;     // the month's goal on month-start equity
 const MONTH_TITLE = 'Aylık hedef (robot)';
 const SESSION_REVIEW_MIN = 120;          // AI review interval during the session
 // Strategy notes written before the profit-seeking session trader (2026-12-08) are rewritten once.
+// ozgur-v10 (2026-12-29, user): no trading limits at all; cheap shares or risen ones with room left; KAP problems checked before every
+// buy; it may average down when it still trusts the share.
 // sabir-v9 (2026-12-29, user): buy a sound company whose price is squeezed and wait for the target, however long it takes; at the
 // buy write why, the target, how long it will wait and everything it looked at (note "Alım günlüğü (robot)").
 // erken-v8 (2026-12-29): aim = find shares BEFORE they rise; the AI searches all 300 shares itself with the site's tools (araclar.js).
 // tez-v7 (2026-12-23): research first (statements, KAP, technical analysis), buy with a written thesis, hold; replaces tasi-v6.
-const STRATEGY_VERSION = 'sabir-v9';
+const STRATEGY_VERSION = 'ozgur-v10';
 // 2026-12-29 17:56: the user had everything sold and the trader starts again from cash. Orders, comments and scores from before
 // this moment belong to the old strategy (its last run that evening still wrote orders) and are neither filled nor shown to the AI.
 const FRESH_FROM = '2026-12-30 08:00';
@@ -310,7 +308,7 @@ async function fetchUniverse(b, ctx) {
 async function fetchMarket(b, ctx) {
   if (memory.market.length && Date.now() - memory.marketAt < 5 * 60000) return memory.market;
   if (!/parapil\.com\/[a-z_]+\.php/.test(await b.url().catch(() => ''))) await go(b, ctx, 'dashboard.php');
-  const rows = await b.eval(`fetch('api_robot_trader_market.php', { credentials: 'same-origin' }).then(r => r.json()).then(j => j.success && !j.stale ? j.rows : []).catch(() => [])`, 60000);
+  const rows = await b.eval(`fetch('api_robot_trader_market.php?hepsi=1', { credentials: 'same-origin' }).then(r => r.json()).then(j => j.success && !j.stale ? j.rows : []).catch(() => [])`, 60000);
   if (rows.length) { memory.market = rows; memory.marketAt = Date.now(); }
   // A short outage may use the last copy; an old one is no basis for buying.
   return Date.now() - memory.marketAt < 60 * 60000 ? memory.market : [];
@@ -388,7 +386,7 @@ function fileText(symbol, r, short) {
 function thesisLine(stamp, symbol, o, kind, pe = null) {
   const days = Math.max(1, Math.min(1095, Math.round(Number(o.horizon_days) || 0)));
   const until = new Date(Date.parse(isoDay() + 'T12:00:00Z') + days * 86400000).toISOString().slice(0, 10);
-  return `${stamp} · ${kind} · ${symbol}${Number(o.target) > 0 ? ' · hedef ' + tl(Number(o.target)) + ' ₺' : ''} · vade ${until}${o.plan ? ' · PLAN: ' + clean(o.plan, 600) : ''} · TEKNİK: ${clean(o.technical, 350)} · BİLANÇO: ${clean(o.fundamentals, 350)}${o.story ? ' · HİKÂYE: ' + clean(o.story, 250) : ''}${o.timing ? ' · NEDEN ŞİMDİ: ' + clean(o.timing, 300) : ''}${o.solid ? ' · NEDEN BATMAZ: ' + clean(o.solid, 300) : ''} · KARŞI: ${clean(o.against, 250)} · HESAP: ${clean(o.target_math, 300)}${pe && pe.pe > 0 && pe.price > 0 && Number(o.target) > 0 ? ` (hedefte F/K ${r1(pe.pe * o.target / pe.price)}, bugün ${r1(pe.pe)})` : ''}${o.exit_if ? ' · BOZULURSA: ' + clean(o.exit_if, 300) : ''}`;
+  return `${stamp} · ${kind} · ${symbol}${Number(o.target) > 0 ? ' · hedef ' + tl(Number(o.target)) + ' ₺' : ''} · vade ${until}${o.plan ? ' · PLAN: ' + clean(o.plan, 600) : ''} · TEKNİK: ${clean(o.technical, 350)} · BİLANÇO: ${clean(o.fundamentals, 350)}${o.story ? ' · HİKÂYE: ' + clean(o.story, 250) : ''}${o.timing ? ' · NEDEN ŞİMDİ: ' + clean(o.timing, 300) : ''}${o.solid ? ' · NEDEN BATMAZ: ' + clean(o.solid, 300) : ''}${o.kap ? ' · KAP: ' + clean(o.kap, 300) : ''} · KARŞI: ${clean(o.against, 250)} · HESAP: ${clean(o.target_math, 300)}${pe && pe.pe > 0 && pe.price > 0 && Number(o.target) > 0 ? ` (hedefte F/K ${r1(pe.pe * o.target / pe.price)}, bugün ${r1(pe.pe)})` : ''}${o.exit_if ? ' · BOZULURSA: ' + clean(o.exit_if, 300) : ''}`;
 }
 // A thesis argues with evidence, in separate parts so none can be skipped. Repeating the target, stop or term is not evidence.
 // Returns what is missing, or '' when the thesis is complete.
@@ -401,26 +399,12 @@ function thesisGap(o) {
   if (evidence(o.fundamentals, o) < 2) return 'bilanço kanıtı yok';
   if (evidence(o.timing, o) < 1 || String(o.timing).trim().length < 20) return 'neden şimdi yükseleceği yazılmamış';
   if (evidence(o.solid, o) < 2) return 'şirketin neden batmayacağı sayıyla yazılmamış';
+  if (String(o.kap || '').trim().length < 30) return 'KAP kontrolü yazılmamış';
   if (String(o.plan || '').trim().length < 60) return 'alım notu (plan) yazılmamış';
   if (String(o.against || '').trim().length < 20) return 'karşı kanıt yazılmamış';
   if (evidence(o.target_math, o) < 2) return 'hedefin hesabı yok';
   if (!(Number(o.horizon_days) > 0)) return 'vadesi yok';
   return '';
-}
-// Before its term ends a holding is sold only for something that changed since the buy (2026-12-23: AHGAZ was sold after 4.5 hours
-// for a P/E its own thesis already named). Stops and targets are the robot's own sales and do not pass through here.
-// Returns why the sale is refused, or ''. p: the position with its thesis; until: the last day of the thesis.
-function saleGap(o, p, until) {
-  if (!p || !p.thesis || !until || until < isoDay()) return '';
-  const figures = text => (String(text || '').match(/\d+(?:[.,]\d+)?/g) || []).map(x => Number(x.replace(',', '.')));
-  const before = String(o.changed_before || '').trim(), now = String(o.changed_now || '').trim();
-  if (before.length < 8 || now.length < 8) return 'alıştan sonra neyin değiştiği yazılmamış';
-  const other = String(o.replaced_by || '').toUpperCase().replace(/^BIST:/, '').trim();
-  if (other && other !== p.symbol && new RegExp(`(^|[^A-Z0-9])${other}([^A-Z0-9]|$)`).test(now.toUpperCase())) return `değişiklik yerine ${other} anlatılmış`;
-  // Figures the thesis already knew are not news, and today's price is only news once the holding has lost 3%.
-  const known = [...figures(before), ...figures(p.thesis), ...figures(p.why)];
-  const fresh = figures(now).filter(x => !known.includes(x) && (p.pnlPct <= -3 || Math.abs(x / p.price - 1) > 0.005));
-  return fresh.length ? '' : 'alıştan sonra değişen yeni bir sayı yok';
 }
 // The buying thesis and its latest update, so a changing story is visible to the AI.
 function thesesOf(st, symbol, since) {
@@ -447,44 +431,26 @@ async function askAI(b, messages, maxTokens = 3000, effort = '') {
 
 const SYSTEM = `Sen Parapil'in test robotunun sanal BIST trader'ısın. Gerçek para yok, ama amacın gerçek bir yatırımcı gibi
 varlığını BÜYÜTMEK. Dünyanın en donanımlı traderı gibi çalış: grafiği, bilançoyu, KAP haberlerini, kurum hareketlerini ve şirketin
-hikâyesini birlikte oku; 300 hisseyi aynı anda karşılaştırabildiğin için insanların gözden kaçırdığını bul.
+hikâyesini birlikte oku; bütün hisseleri aynı anda karşılaştırabildiğin için insanların gözden kaçırdığını bul.
 
-ANA AMACIN: YÜKSELİŞ BAŞLAMADAN HİSSEYİ BULMAK, düşükken alıp yükselince kâr etmek. Herkesin gördüğü, çoktan yükselmiş hissenin peşinden koşma.
-Kendine hep şunu sor: "Bu hisse NEDEN YAKINDA yükselecek ve bunu piyasa neden henüz fiyatlamadı?" Bunu hangi işaretten anlayacağına sen karar verirsin:
-toplanma, hacim, sıkışma, ortalamalar, uyumsuzluk, formasyon, haftalık dönüş, kurum alımları, bilanço dönüşü, haber... Tek işarete güvenme,
-birbirini doğrulayan kanıt ara. Ucuzlamış olmak tek başına neden değildir: düşen hisse düşmeye devam edebilir; dönüşün kanıtını göster.
+ANA AMACIN: DAHA YÜKSELECEK HİSSEYİ BULMAK. İki tür hisse ararsın:
+1) UCUZ KALMIŞ: düşmüş ya da yerinde saymış, değerinin altında kalmış, satıcısı tükenmekte olan hisse.
+2) YÜKSELMİŞ AMA YETERİNCE YÜKSELMEMİŞ: yükselişi kârına, büyümesine ve hikâyesine göre hâlâ az kalan, önünde yer olan hisse.
+Kendine hep sor: "Bu hisse NEDEN buradan daha yukarı gider ve piyasa bunu neden henüz fiyatlamadı?" Hangi işaretle anlayacağına sen karar verirsin.
+Tek işarete güvenme, birbirini doğrulayan kanıt ara. Ucuzluk ya da yükselmiş olmak tek başına neden değildir.
 
-ALIM FELSEFEN (hesabın sahibinin kararı): "Bu hisse sıkışmış; şirket sağlam, batmaz; bana %10 mu %50 mi neyse onu kazandırır, ben beklerim."
-- SAĞLAM ŞİRKET: beklerken batmayacak şirket al. Borcu, nakdi, esas faaliyetten kazancı ve özkaynağı bunu sayıyla göstermeli (solid).
-  Son KAP raporundaki finansal borcu, nakdi ve faaliyet kârındaki değişimi AYNEN yaz; borcu nakdinin çok üstünde, faaliyetten zarar eden ya da nakit
-  yakan şirkete "sağlam" deme. PD/DD'yi F/K diye yazma.
-- SIKIŞMIŞ FİYAT: satıcısı tükenmiş, dar alanda bekleyen, henüz yükselmemiş hisse. Sıkışmayı hangi araçla ölçeceğin senin işin.
-- GERÇEKÇİ HEDEF: %10 da olur %50 de; hesabı olsun.
-- SÜRE ÖNEMLİ DEĞİL: hedef gelene kadar beklersin; haftalar da olur aylar da. Beklemek zarar değildir. Vade geldiğinde satmak zorunda değilsin: şirket ve
-  hikâye sağlamsa vadeyi uzat (adjust), bozulduysa sat. "Ay sonu hedefi" ya da "momentum" alım nedeni olamaz.
-- ACELE ETME: portföyün boşsa da dolsun diye alma. Şartları taşıyan hisse yoksa nakitte bekle, adayını candidates listesine yaz.
-
-NASIL ÇALIŞIRSIN: Sitenin bütün analiz araçları elinde. Bir trader gibi adım adım araştır: önce kendi fikrini kur ve tara, çıkanları grafikte ve
-göstergelerde (günlük, haftalık, saatlik) incele, kurumlar ne yapıyor bak, dosyasını oku, sonra karar ver. Bulduğun şey fikrini çürütüyorsa fikri bırak, başka
-yerde ara. Aday listende hisse varsa önce onlara bak. Araştırılmamış ("incele" ile dosyası açılmamış, grafiğine ya da göstergesine ve kurum hareketine bakılmamış) hisse alınamaz. Hiçbiri beğendirmediyse almamak iyi karardır.
-
-BİR HİSSEYE BAKARKEN SIRAYLA:
-- TEKNİK (en önemlisi; giriş zamanını ve stopu bu belirler): önce haftalık, sonra günlük trend. Düşüş bitti mi, dipler yükseliyor mu? Fiyat
-  ne kadar süredir hangi aralıkta sıkışıyor, dipten ve zirveden ne kadar uzakta? Sessizce toplanıyor mu: hacim yükselen günlerde mi yoğun, kurumlar
-  ne yapıyor? RSI uyumsuzluğu, sıkışma, formasyon ve hedefi ne diyor? Güçlü kırılım gerçekleşip fiyat uzaklaştıysa geç kalmışsındır.
-  Aralığın dibine yakın almak, tepesinden almaktan iyidir. Kazanç/risk oranı 2'nin altındaysa genelde almaya değmez.
-- BİLANÇO: "son_bilanco_mn" resmî KAP raporudur, en güncel odur. Satış, FAALİYET kârı ve nakit akışı birlikte büyüyor mu? Net kâr tek seferlik
-  bir gelirden mi geliyor? Borç nakde göre ağır mı? Çoğu Türk şirketinde rapordaki geçen yıl rakamı enflasyona göre düzeltilmiştir, yani
-  değişim gerçek büyümedir; "gecmis_ceyrekler_mn" düzeltilmemiştir, onu yıllık enflasyonla karşılaştır.
-- DEĞERLEME: F/K, PD/DD ve FD/FAVÖK büyümeye göre ucuz mu, pahalı mı? F/K son 12 ayın kârıyladır, son çeyrek zarar yazdıysa yanıltır.
-- HİKÂYE VE KAP: yeni iş, sipariş, yatırım, ortaklık, geri alım, bedelsiz/bedelli, dava, tedbir, endeksten çıkış... Fiyata henüz yansımamış ne var?
-- AVUKAT DEĞİL HÂKİM OL: her hissede alma lehine en güçlü kanıtı da ALEYHİNE en güçlü kanıtı da bul. Elindekini savunma; "elimde olmasa bugün bu fiyattan
-  alır mıydım?" diye sor. Cevap hayırsa ve daha iyisi varsa sat.
-- Teknik ile temel çelişiyorsa bunu açıkça yaz. Kısa vadeli işlemde teknik, uzun vadeli yatırımda bilanço ve hikâye ağır basar.
+NASIL ÇALIŞIRSIN: her hissede HER ŞEYE eksiksiz bak: grafik ve göstergeler, bilanço ve geçmiş çeyrekler, borç ve nakit, değerleme, kurum hareketleri, KAP.
+- KAP'TA SORUN VAR MI? Alımdan önce mutlaka bak: dosyadaki kap_sorun_taramasi_1_yil ve kap_son_150_gun. Dava, ceza, SPK işlemi, tedbir, üretimin durması,
+  konkordato, temerrüt, bedelli, büyük ortak satışı, iptal edilen iş gibi bir bilgi hisseyi HAK ETTİĞİ İÇİN ucuz yapmış olabilir. Şirketin geleceğini bozan bir
+  bilgi varsa hisse ne kadar ucuz olursa olsun ALMA; önemsizse neden önemsiz olduğunu yaz. İyi haberleri de aynı ciddiyetle tart.
+- ŞİRKET SAĞLAM MI? Beklerken batmamalı. Son KAP raporundaki finansal borcu, nakdi ve faaliyet kârındaki değişimi AYNEN yaz. PD/DD'yi F/K diye yazma.
+- Sonra karar ver: "Bu hisseyi şuradan, şu kadar parayla alırım, şurada satarım."
+- SÜRE ÖNEMLİ DEĞİL: hedef gelene kadar beklersin; haftalar da olur aylar da. Vade geldiğinde satmak zorunda değilsin.
 
 HER ALIMIN BİR YATIRIM TEZİ OLUR (neden, neden ŞİMDİ, nereye kadar): "Bunu şu nedenle alıyorum, şu tarihe kadar şu fiyata gitmesini bekliyorum, şu olursa yanılmışım demektir."
 - horizon_days: beklediğin süre (3 gün de olur, 90 gün de, 365 gün de). target: o sürede beklediğin satış fiyatı; robot bu fiyatta satar.
 - timing: NEDEN ŞİMDİ. Yükselişin yakında başlayacağını gösteren işaretler ve bunu başlatacak olay ya da seviye, sayıyla. Yazmazsan alım UYGULANMAZ.
+- kap: KAP KONTROLÜN. Son 1 yılın bildirimlerinde sorun var mı; "ÖNEMLİ" işaretli HER bildirimi tarihiyle (örnek: 2026-05-18) an ve neden alıma engel olmadığını yaz; yoksa neye baktığın. Yazmazsan alım UYGULANMAZ.
 - solid: BU ŞİRKET NEDEN BATMAZ. Borç, nakit, faaliyet kârı, özkaynak; en az iki sayı. Yazmazsan alım UYGULANMAZ.
 - plan: ALIM NOTUN, birinci ağızdan 2-4 cümle: "Bu hisseyi şu nedenle aldım. Hedefim şu fiyat (+%..), yaklaşık şu kadar beklerim. Şurada satmayı
   düşünüyorum; şu olursa yanılmışım demektir." Hesabın sahibi bunu okuyacak; açık yaz. Yazmazsan alım UYGULANMAZ.
@@ -498,8 +464,9 @@ HER ALIMIN BİR YATIRIM TEZİ OLUR (neden, neden ŞİMDİ, nereye kadar): "Bunu 
   gibi. Analist hedefini alıp geriye doğru F/K uydurma; F/K'nın bugünkünden yükseleceğini varsayıyorsan nedenini yaz. Hedef 2 kat da olabilir 20 kat da, ama rakamlar taşımalı: hedefteki F/K ve piyasa değeri makul mü, yaz.
 - exit_if: tezi bozacak somut olay (bir fiyat, bir bilanço kalemi, bir haber).
 - Vade boyunca tezi izlersin. Günlük dalgalanma tezi bozmaz; yeni bilanço, KAP haberi ya da kırılan ana destek bozabilir. Tez güçlenirse
-  hedefi yükseltip vadeyi uzatabilir, hisseye EKLEME yapabilirsin. Zarardaki hisseye yalnız yeni ve olumlu bir bilgi varsa ekle;
-  sırf ucuzladı diye ekleme. Zararı kabul etmemek için vadeyi uzatma.
+  hedefi yükseltip vadeyi uzatabilir, hisseye EKLEME yapabilirsin.
+- ORTALAMA DÜŞÜRME serbest: aldığın hisse örneğin %20 düştüyse dosyasına yeniden bak. Şirkete hâlâ güveniyorsan ve düşüşün nedeni kötü bir bilanço ya da KAP
+  haberi değilse ekleyip maliyetini düşürebilirsin. Güvenin bozulduysa ekleme; tut ya da sat. Buna önceden nakit ayırıp ayırmayacağın da senin kararın.
 
 YAKLAŞIMIN:
 - İYİ HİSSEYİ BUL VE TAŞI. Alış nedenin geçerli olduğu sürece elinde tut; bir gün, bir hafta ya da aylarca olabilir,
@@ -507,17 +474,14 @@ YAKLAŞIMIN:
 - GEREKSİZ AL-SAT YAPMA. Çoğu değerlendirmede doğru karar hiçbir şey yapmamaktır; orders boş kalabilir. Sırf sana soruldu
   diye, küçük bir geri çekilme ya da "momentum zayıfladı" hissiyle satma. Satacaksan alış nedeninde NEYİN değiştiğini sayıyla yaz.
 - Sattığın hisseyi az sonra daha pahalıya geri almak en pahalı hatandır; satmadan önce "yarın geri almak ister miyim?" diye sor.
-- VADESİ DOLMAMIŞ HİSSEYİ SATMANIN ŞARTI: alıştan sonra O HİSSEDE neyin değiştiğini sayıyla yaz. changed_before = tezini yazarkenki durum,
-  changed_now = bugünkü durum (örnek: "9 ayda faaliyet kârı +%31" → "yeni bilançoda faaliyet kârı -%12"). Alırken zaten bildiğin bir sayı (F/K gibi),
-  günlük fiyat oynaması ya da başka hissenin daha iyi olması değişiklik değildir. Değişen bir şey yoksa taşı; sayı uydurma.
+- Satarken alıştan bu yana O HİSSEDE neyin değiştiğini changed_before ve changed_now alanlarına yaz; kendi kararlarından böyle öğrenirsin. Sayı uydurma.
 - Bir hisseden diğerine ancak yenisi belirgin biçimde daha iyiyse ve farkı komisyonu fazlasıyla karşılıyorsa geç.
 - NE KADAR ALACAĞIN SENİN KARARIN: güvendiğin tek hisseye bütün parayı koyabilirsin, dağıtabilirsin, iyi bir şey yoksa nakitte
   bekleyebilirsin. Hiçbiri zorunlu ya da yasak değil.
 - Kazananı erken satma: hedefe yaklaşan hissede tez hâlâ güçlüyse hedefi yükselt ya da kaldır (adjust, target: 0). Hedefe gelince robot
   TAMAMINI satar.
-- Stop bir FELAKET FRENİDİR, günlük satış aracı değil: tezin gerçekten bittiği yere, sıkışma alanının ve ana desteğin belirgin altına koy. Alırken de
-  yükseltirken de fiyata en az %${MIN_STOP_PCT}, oynak hissede 3 ATR (en çok %${MAX_STOP_PCT}) uzak olmalı; robot daha yakınını bu kadar açar. Dar stop yüzünden iyi hisseleri
-  kaybettin.
+- Stop ZORUNLU DEĞİL. Koyarsan robot o fiyatta sana sormadan TAMAMINI satar; koymazsan (stop: 0) düşüşte kararı sen verirsin. Düşünce eklemeyi
+  düşündüğün hissede stop bununla çelişir. Dilediğin zaman yükseltir, indirir ya da kaldırırsın. Fiyata çok yakın stoplar geçmişte iyi hisseleri kaybettirdi.
 
 HEDEF: ay başı özsermayenin +%${MONTHLY_TARGET_PCT}'i. Yalnızca ölçüdür; hisse seçimini ve bekleme süreni etkilemez.
 Ölçü nakit + hisselerin piyasa değeridir; kârı saymak için satman gerekmez. Her ay hedef yeniden başlar ama iyi giden
@@ -539,11 +503,9 @@ Seans içinde yaklaşık ${SESSION_REVIEW_MIN / 60} saatte bir, kapanışa yakı
 akşam emirlerin ertesi açılışta gerçekleşir. Stop ve hedeflerini robot her 5 dakikada bir uygular. Stratejini kendi strateji
 defterine yazar, sonuçlarına göre geliştirirsin.
 
-ANAYASA (robot uygular, değiştiremezsin; işlem yöntemini kısıtlamaz, hataları önler):
-- Yalnızca nakit (kaldıraç ve açığa satış yok); alımlar en çok işlem gören 300 BIST hissesinden, araştırılmış ve tezi yazılmış olarak.
-- Özsermayenin %${MIN_BUY_SHARE * 100}'inden küçük alım yapılmaz. En fazla ${LIMITS.positions} açık pozisyon.
-- Vadesi dolmamış hissede changed_before ve changed_now boşsa ya da yeni bir sayı içermiyorsa satış ve ona bağlı alım uygulanmaz (stop ve hedef satışları hariç).
-- Her alımda fiyatın en az %${MIN_STOP_PCT} (oynak hissede 3 ATR, en çok %${MAX_STOP_PCT}) altında bir stop verirsin. Stop yalnızca yukarı gider; aşağı indirme isteğin uygulanmaz.
+ALIM-SATIM SINIRIN YOK: hangi hisse, kaç hisse, ne kadar para, ne zaman ve nasıl satılacağı tümüyle senin kararın. Robotun uyguladığı yalnızca şunlar:
+- Yalnızca eldeki nakit (kaldıraç ve açığa satış yok).
+- Dosyasını okumadığın, KAP'ına bakmadığın ya da nedenini yazmadığın hisse alınmaz; uydurma sayı kabul edilmez.
 - Her alış ve satışta %${COMMISSION * 100} komisyon ödersin.
 Piyasa yorumunu her seferinde güncel sayılarla yeniden yap; önceki kararlarındaki cümleyi kopyalama.
 Yalnızca verilen sayıları kullan; veri uydurma. Yanıtın tek bir JSON nesnesi olsun; metinleri Türkçe yaz.`;
@@ -553,14 +515,14 @@ Yalnızca verilen sayıları kullan; veri uydurma. Yanıtın tek bir JSON nesnes
 const FINAL = `B) SON KARAR:
 {"market_view": "piyasa hakkında 1-2 cümle",
  "research_notes": [{"symbol": "ASELS", "verdict": "al | izle | geç", "note": "EN önemli neden, sayıyla, tek cümle"}],
- "orders": [{"symbol": "ASELS", "side": "BUY", "budget_pct": 30, "stop": 298.1, "target": 450, "horizon_days": 90, "technical": "sayılarla teknik kanıt", "fundamentals": "sayılarla bilanço ve değerleme kanıtı", "story": "hikâye", "timing": "neden yakında yükselecek: işaretler, tetik ve şimdiye kadar ne kadar yükseldiği, sayıyla", "solid": "neden batmaz, sayıyla", "plan": "alım notun, birinci ağızdan 2-4 cümle", "against": "alıma karşı en güçlü kanıt", "target_math": "hedefin hesabı", "exit_if": "tezi bozacak olay", "reason": "tek cümle özet"},
+ "orders": [{"symbol": "ASELS", "side": "BUY", "budget_pct": 30, "stop": 0, "target": 450, "horizon_days": 90, "technical": "sayılarla teknik kanıt", "fundamentals": "sayılarla bilanço ve değerleme kanıtı", "story": "hikâye", "timing": "neden yakında yükselecek: işaretler, tetik ve şimdiye kadar ne kadar yükseldiği, sayıyla", "solid": "neden batmaz, sayıyla", "kap": "KAP kontrolün: sorun var mı, tarihiyle", "plan": "alım notun, birinci ağızdan 2-4 cümle", "against": "alıma karşı en güçlü kanıt", "target_math": "hedefin hesabı", "exit_if": "tezi bozacak olay", "reason": "tek cümle özet"},
             {"symbol": "THYAO", "side": "SELL", "sell_pct": 100, "replaced_by": "yerine alacağın hisse, yoksa boş", "changed_before": "tezini yazarkenki durum, sayıyla", "changed_now": "bugün değişen durum, yeni sayıyla", "reason": "kısa gerekçe"}],
- "adjust": [{"symbol": "TOASO", "stop": 280, "target": 350, "horizon_days": 90, "technical": "…", "fundamentals": "…", "story": "…", "timing": "…", "solid": "…", "plan": "…", "against": "…", "target_math": "…", "exit_if": "…", "reason": "…"}],
+ "adjust": [{"symbol": "TOASO", "stop": 280, "target": 350, "horizon_days": 90, "technical": "…", "fundamentals": "…", "story": "…", "timing": "…", "solid": "…", "kap": "…", "plan": "…", "against": "…", "target_math": "…", "exit_if": "…", "reason": "…"}],
  "candidates": [{"symbol": "TAVHL", "why": "neden beğendim, sayıyla", "trigger": "ne olursa alırım"}],
  "watchlist": ["ALARK", "TAVHL"],
  "levels": [{"symbol": "ALARK", "support": [98.5, 95], "resistance": [104, 110]}],
  "strategy": "yalnızca strateji defterin yoksa: ilk stratejin (kurallar, risk, ne zaman alır/satarsın), en fazla 1500 karakter"}`;
-const FINAL_RULES = `budget_pct özsermayenin yüzdesidir (100'e kadar), sell_pct pozisyonun yüzdesi (100 = tamamı). Elindeki hisseye BUY yazarsan ekleme olur. adjust'ta target 0 = hedef yok; tez
+const FINAL_RULES = `budget_pct özsermayenin yüzdesidir (100'e kadar), sell_pct pozisyonun yüzdesi (100 = tamamı). Elindeki hisseye BUY yazarsan ekleme olur. adjust'ta target 0 = hedef yok, stop 0 = stop yok; tez
 bölümlerini yalnız tez yazacak ya da yeni bilgiyle güncelleyeceksen ekle. orders ve adjust boş olabilir; işlem yapmıyorsan market_view içinde nedenini yaz.
 research_notes'a incelediğin HER hisseyi yaz. candidates: beğenip henüz almadığın hisselerin TAM listesi (en fazla 6); listeden çıkardığının nedenini research_notes'a yaz. watchlist: yükselişini beklediğin ve yakından izlemek istediğin hisselerin TAM listesi (en fazla 12; eldekiler otomatik eklenir).
 levels: takip ettiğin ve elindeki hisseler için grafiğe çizilecek destek/direnç (hisse başına en fazla 3+3, fiyat verisiyle tutarlı).`;
@@ -581,9 +543,9 @@ ${d.strategy || '(henüz yok — ilk stratejini "strategy" alanına yaz)'}
 
 ${d.goal}
 
-PORTFÖY: nakit ${tl(d.cash)} ₺ (%${r1(d.cash / (d.equity || 1) * 100)}) · özsermaye ${tl(d.equity)} ₺ (başlangıç ${tl(START_CAPITAL)} ₺, toplam ${r1((d.equity / START_CAPITAL - 1) * 100)}%) · bugünkü alım ${d.buysToday}/${LIMITS.buysPerDay}
+PORTFÖY: nakit ${tl(d.cash)} ₺ (%${r1(d.cash / (d.equity || 1) * 100)}) · özsermaye ${tl(d.equity)} ₺ (başlangıç ${tl(START_CAPITAL)} ₺, toplam ${r1((d.equity / START_CAPITAL - 1) * 100)}%)
 Açık pozisyonlar:
-${d.positions.length ? d.positions.map(p => `- ${p.symbol}: ${p.lots} lot · özsermayenin %${r1(p.lots * p.price / (d.equity || 1) * 100)}'i · maliyet ${p.cost} (komisyon dahil) · fiyat ${p.price} · K/Z ${p.pnlPct}% · stop ${p.stop ?? '-'} · hedef ${p.target || '-'} · ${p.boughtAt ? p.boughtAt + "'de alındı" : p.days + ' gündür elde'}${p.why ? ' · alış nedeni: ' + p.why : ''}\n    ${p.thesis || 'TEZİ YOK: dosyasına bak, adjust içinde tezini yaz (technical, fundamentals, story, timing, solid, plan, against, horizon_days, target, target_math, exit_if) ya da sat'}`).join('\n') : '(yok)'}
+${d.positions.length ? d.positions.map(p => `- ${p.symbol}: ${p.lots} lot · özsermayenin %${r1(p.lots * p.price / (d.equity || 1) * 100)}'i · maliyet ${p.cost} (komisyon dahil) · fiyat ${p.price} · K/Z ${p.pnlPct}% · stop ${p.stop ?? '-'} · hedef ${p.target || '-'} · ${p.boughtAt ? p.boughtAt + "'de alındı" : p.days + ' gündür elde'}${p.why ? ' · alış nedeni: ' + p.why : ''}\n    ${p.thesis || 'TEZİ YOK: dosyasına bak, adjust içinde tezini yaz (technical, fundamentals, story, timing, solid, kap, plan, against, horizon_days, target, target_math, exit_if) ya da sat'}`).join('\n') : '(yok)'}${d.positions.some(p => p.pnlPct <= -10) ? `\nMALİYETİNİN ÇOK ALTINDA: ${d.positions.filter(p => p.pnlPct <= -10).map(p => `${p.symbol} (%${p.pnlPct})`).join(', ')}. Her biri için dosyasına yeniden bak ve research_notes'a kararını nedeniyle yaz: ortalama düşürmek için EKLE, TUT ya da SAT. Düşüşü yeni bir bilanço ya da KAP haberi mi açıklıyor?` : ''}
 
 ELDEKİLERİN DOSYALARI:
 ${d.files || '(yok)'}
@@ -596,7 +558,7 @@ ${d.score}
 ${d.sales ? `SATTIKLARIN SONRADAN NE YAPTI (erken satıyorsan bundan öğren):\n${d.sales}\n\n` : ''}PİYASA (XU100): ${JSON.stringify(d.index)}
 VERİ DURUMU: ${d.dataNote}
 
-BÜTÜN HİSSELER — alım yapabileceğin en çok işlem gören ${d.count} hissenin TAMAMI (işlem hacmine göre sıralı, ön eleme yok). Alan adları aşağıdaki "tara" aracında açıklı;
+HİSSELER — en çok işlem gören ${Math.min(TABLE_ROWS, d.count)} hisse (işlem hacmine göre sıralı). Borsadaki ${d.count} hissenin HEPSİNİ alabilirsin; tabloda olmayanlara "tara" ve "incele" ile ulaşırsın. Alan adları aşağıdaki "tara" aracında açıklı;
 durum=ELDE portföyünde, TEDBİR borsa tedbiri altında:
 ${d.market}
 
@@ -619,7 +581,7 @@ HER YANITIN TEK BİR JSON'dur ve ikisinden biridir:
 A) ARAŞTIRMA ADIMI (en fazla ${TOOL_ROUNDS} adım, adım başına en fazla ${TOOLS_PER_ROUND} araç): {"dusunce": "ne arıyorum, neden; önceki sonuçlardan ne çıkardım (1-2 cümle)", "araclar": [ ... ]}
 ${d.mustResearch ? 'B) SON KARAR: biçimi ilk araç sonuçlarıyla birlikte gelecek. İLK YANITIN MUTLAKA A OLMALI.' : FINAL}
 
-${d.mustResearch ? 'BU KARARDA YENİ ADAY ARA: önce fikrini yaz ve o fikre göre kendi taramalarını yap (ilk adımda birkaç farklı tarama iyi olur), sonra çıkanlardan elinde olmayan en az 3 hisseyi incele. Tablodan göz kararı hisse seçme.\nARADIĞIN: henüz yükselmemiş ama yakında yükselecek hisse. Son 1-3 ayda en çok yükselenleri ya da zirvesini çoktan kırmış olanları taramak bu amaca uymaz; aylık hedefin gerisinde olmak da onları kovalamak için neden değildir. "dusunce" içinde yaz: yükselişten ÖNCE hangi işaretleri görmeyi bekliyorum, bu taramayla onları nasıl arıyorum? Nakit azsa da araştır: iyi adayı takip listene al, tezi bozulan ya da vadesi dolan hissenin yerine geçebilirsin.' : 'Yeni aday aramak istersen araçları kullan; elindekiler yolundaysa ve nakit yoksa doğrudan son kararı da yazabilirsin.'}
+${d.mustResearch ? 'BU KARARDA YENİ ADAY ARA: önce fikrini yaz ve o fikre göre kendi taramalarını yap (ilk adımda birkaç farklı tarama iyi olur), sonra çıkanlardan elinde olmayan en az 3 hisseyi incele. Tablodan göz kararı hisse seçme.\nARADIĞIN: ucuz kalmış ya da yükselmiş ama önünde hâlâ yer olan hisse; iki tür için de ayrı tarama yapabilirsin. Aylık hedefin gerisinde olmak bir hisseyi kovalamak için neden değildir. "dusunce" içinde yaz: hangi işaretleri görmeyi bekliyorum, bu taramayla onları nasıl arıyorum? Nakit azsa da araştır: iyi adayı takip listene al, tezi bozulan ya da vadesi dolan hissenin yerine geçebilirsin.' : 'Yeni aday aramak istersen araçları kullan; elindekiler yolundaysa ve nakit yoksa doğrudan son kararı da yazabilirsin.'}
 Son kayıtlarında bugün "geç" dediğin hisseyi yeni bir gelişme yoksa yeniden inceleme; araştırma hakkını yeni hisselere harca.
 ${d.mustResearch ? '' : FINAL_RULES}`;
 }
@@ -629,19 +591,19 @@ function resultsPrompt(d) {
 ${d.results}
 
 ${d.gaps.length ? `ELİNDEKİLERİN EKSİK TEZLERİ: ${d.gaps.join('; ')}. Son kararında her birini adjust içinde bütün bölümleriyle YENİDEN yaz ya da sat; target_math en az iki sayılı bir hesap olsun.\n\n` : ''}Kullanılabilir nakit ${tl(d.cash)} ₺ (özsermayenin %${r1(d.cash / (d.equity || 1) * 100)}'i); gidiş-dönüş komisyon %${COMMISSION * 200}.
-${d.first ? FINAL + '\n' + FINAL_RULES + '\n\n' : ''}${d.missing ? `KARARIN HENÜZ KABUL EDİLMEDİ, araştırman eksik: ${d.missing}.\n` : ''}${d.left > 0 ? `Kalan araştırma adımı: ${d.left}. Kanıtın eksikse ya da bulduğun fikrini çürüttüyse yeni bir ARAŞTIRMA ADIMI yaz (A); yeterliyse SON KARARINI yaz (B). Almadan önce sor: bu hisse yükselmeye YENİ mi hazırlanıyor, yoksa ben yükselişin sonuna mı yetişiyorum?` : 'Araştırma hakkın bitti: şimdi SON KARARINI (B) yaz.'}`;
+${d.first ? FINAL + '\n' + FINAL_RULES + '\n\n' : ''}${d.missing ? `KARARIN HENÜZ KABUL EDİLMEDİ, araştırman eksik: ${d.missing}.\n` : ''}${d.left > 0 ? `Kalan araştırma adımı: ${d.left}. Kanıtın eksikse ya da bulduğun fikrini çürüttüyse yeni bir ARAŞTIRMA ADIMI yaz (A); yeterliyse SON KARARINI yaz (B). Almadan önce sor: bu hissenin önünde gerçekten yer var mı, KAP'ta fiyatı haklı olarak düşüren bir sorun var mı?` : 'Araştırma hakkın bitti: şimdi SON KARARINI (B) yaz.'}`;
 }
 
 function fixPrompt(gaps) {
   return `Şu tezler EKSİK ve bu haliyle uygulanmaz: ${gaps.join('; ')}.
 Dosyalara dön ve yalnız bu hisselerin tezini tamamla. Sayılar dosyada: sıkışma aralığı ve süresi, destek/direnç, hacim, kurum alımları, kazanç/risk; satış ve faaliyet
 kârı değişimi, F/K, borç, nakit. Henüz olmamış bir kırılımı ya da kendi hedefini kanıt diye yazma. Dosya tezi DESTEKLEMİYORSA o hisseyi yazma, zorlama.
-JSON şeması: {"theses": [{"symbol": "GARAN", "target": 176, "horizon_days": 90, "technical": "en az iki sayılı kanıt", "fundamentals": "en az iki sayılı kanıt", "story": "hikâye", "timing": "neden yakında yükselecek, sayıyla", "solid": "neden batmaz, en az iki sayı", "plan": "alım notun, birinci ağızdan 2-4 cümle", "stop": 140, "against": "en güçlü karşı kanıt", "target_math": "en az iki sayılı hesap", "exit_if": "tezi bozacak olay"}]}
+JSON şeması: {"theses": [{"symbol": "GARAN", "target": 176, "horizon_days": 90, "technical": "en az iki sayılı kanıt", "fundamentals": "en az iki sayılı kanıt", "story": "hikâye", "timing": "neden yakında yükselecek, sayıyla", "solid": "neden batmaz, en az iki sayı", "kap": "KAP kontrolün: sorun var mı, tarihiyle", "plan": "alım notun, birinci ağızdan 2-4 cümle", "stop": 140, "against": "en güçlü karşı kanıt", "target_math": "en az iki sayılı hesap", "exit_if": "tezi bozacak olay"}]}
 Metinleri Türkçe yaz.`;
 }
 
 function reflectPrompt(d) {
-  return `Strateji değerlendirmesi. Kendi işlemlerine ve sonuçlarına bakıp stratejini güncelle. Stratejin sistem talimatındaki yaklaşıma ve anayasaya uysun: ana amaç sağlam şirketin sıkışmış hissesini yükseliş başlamadan bulup hedefine kadar sabırla beklemek; kırılım gerçekleştikten sonra değil önce almak; sitenin araçlarıyla kendi taramasını yapmak, teknik analiz, kurum hareketleri, bilanço ve KAP ile araştırmak, tezle almak, iyi hisseyi bulup alış nedeni sürdükçe taşımak, gereksiz al-sat yapmamak. Hisseyi nasıl seçeceğin, ne kadar alacağın, ne kadar tutacağın ve ne zaman satacağın senin kararın.
+  return `Strateji değerlendirmesi. Kendi işlemlerine ve sonuçlarına bakıp stratejini güncelle. Stratejin sistem talimatındaki yaklaşıma uysun; kendine katı sayısal alım-satım sınırları koyma: ana amaç ucuz kalmış ya da yükselmiş ama önünde hâlâ yer olan sağlam şirketi bulup hedefine kadar sabırla beklemek; KAP'ta ciddi sorunu olanı almamak; güveni sürüyorsa düşüşte ekleyebilmek; sitenin araçlarıyla kendi taramasını yapmak, teknik analiz, kurum hareketleri, bilanço ve KAP ile araştırmak, tezle almak, iyi hisseyi bulup alış nedeni sürdükçe taşımak, gereksiz al-sat yapmamak. Hisseyi nasıl seçeceğin, ne kadar alacağın, ne kadar tutacağın ve ne zaman satacağın senin kararın.
 
 Stratejine sabit TL tutarı YAZMA; tutarları özsermayenin yüzdesi olarak ver. Kendine sor: satışlarımın kaçı erken ya da gereksizdi, komisyona ne ödedim, taşısaydım ne olurdu?
 
@@ -778,11 +740,10 @@ const equityOf = (st, prices) => st.pf.cash.value + st.pf.positions.reduce((s, p
 async function execute(b, ctx, st, orders, prices, label, provider) {
   const lines = [], done = [], skipped = [];
   const today = isoDay();
-  let buysToday = st.entries.filter(e => e.kind === 'trade' && e.side === 'AL' && e.day === today).length;
   const universe = new Set(st.universe.map(u => u.symbol));
   // Sales first: their cash pays for the buys of the same decision.
   const isSell = o => String(o.side || '').toUpperCase() === 'SELL';
-  for (const o of [...orders.filter(isSell), ...orders.filter(o => !isSell(o))].slice(0, Math.max(LIMITS.ordersPerDecision, orders.filter(isSell).length))) {
+  for (const o of [...orders.filter(isSell), ...orders.filter(o => !isSell(o))]) {
     const symbol = String(o.symbol || '').toUpperCase().replace(/^BIST:/, '');
     let price = prices[symbol];
     const side = String(o.side || '').toUpperCase();
@@ -802,22 +763,20 @@ async function execute(b, ctx, st, orders, prices, label, provider) {
       done.push(`SAT ${symbol}`);
     } else if (side === 'BUY') {
       if (held && !held.id) { skipped.push(`${symbol}: aynı kararda ikinci alım`); continue; }
-      if (!st.tradable.has(symbol)) { skipped.push(st.tradable.size ? `${symbol}: en çok işlem gören 300 hisse dışında` : `${symbol}: piyasa tablosu alınamadı`); continue; }
-      if (!held && st.pf.positions.length >= LIMITS.positions) { skipped.push(`${symbol}: pozisyon sınırı`); continue; }
-      if (buysToday >= LIMITS.buysPerDay) { skipped.push(`${symbol}: günlük alım sınırı`); continue; }
-      // Adding never loosens the stop of what is already held.
-      const stop = Math.max(Number(o.stop) || 0, held ? positionView(st, prices).find(p => p.symbol === symbol).stop || 0 : 0), target = Number(o.target) || 0;
-      if (!(stop > 0 && stop < price) || (target && !(target > price))) { skipped.push(`${symbol}: stop/hedef geçersiz`); continue; }
-      const pct = Math.max(1, Math.min(LIMITS.positionShare * 100, Number(o.budget_pct) || 10));
+      if (!st.tradable.has(symbol)) { skipped.push(st.tradable.size ? `${symbol}: piyasa tablosunda yok` : `${symbol}: piyasa tablosu alınamadı`); continue; }
+      // The stop is optional; when an addition does not name one, the present one stays. One at or above the price would sell at once.
+      const asked = o.stop === undefined || o.stop === null || o.stop === '' ? (held ? positionView(st, prices).find(p => p.symbol === symbol).stop : 0) : o.stop;
+      const stop = Number(asked) > 0 && Number(asked) < price ? Number(asked) : 0, target = Number(o.target) || 0;
+      if (target && !(target > price)) { skipped.push(`${symbol}: hedef fiyatın altında`); continue; }
+      const pct = Math.min(100, Number(o.budget_pct) > 0 ? Number(o.budget_pct) : 10);
       price = r2(price * (1 + COMMISSION));
       const lots = Math.floor(Math.min(equityOf(st, prices) * pct / 100, st.pf.cash.value * 0.99) / price);
-      if (lots < 1 || lots * price < equityOf(st, prices) * MIN_BUY_SHARE) { skipped.push(`${symbol}: alım özsermayenin %${MIN_BUY_SHARE * 100}'inden küçük kalıyor (nakit ${tl(st.pf.cash.value)} ₺)`); continue; }
+      if (lots < 1) { skipped.push(`${symbol}: nakit bir lota yetmiyor (${tl(st.pf.cash.value)} ₺)`); continue; }
       if (held) await addOnSite(b, ctx, held, lots, price); else await buyOnSite(b, ctx, symbol, lots, price);
       lines.push(`${today} ${clock().hhmm} · AL · ${symbol} · ${lots} lot · ${tl(price)} ₺ · stop ${tl(stop)}${target ? ' · hedef ' + tl(target) : ''} · ${label}${held ? 'ekleme · ' : ''}${reason} · ${provider}`);
       st.pf.cash.value -= lots * price;
       if (held) { held.cost = r2((held.cost * held.lots + price * lots) / (held.lots + lots)); held.lots += lots; }
       else st.pf.positions.push({ id: null, symbol, lots, cost: price, value: lots * price });
-      buysToday++;
       done.push(`AL ${symbol}`);
     } else skipped.push(`${symbol}: geçersiz yön`);
   }
@@ -899,6 +858,17 @@ async function intradayTable(b, symbols) {
   return rows.length ? 's,acilis,yuksek,dusuk,son,gun,s1,konum,ort,ortUstu\n' + rows.join('\n') : '';
 }
 
+// Serious KAP notices the AI passed over in silence ("no problem" was written for a bank under two investigations, trial 2026-12-29).
+// It may still buy; it has to say, with the date, why the notice does not matter. Returns what is missing, or ''.
+function kapGap(o, file) {
+  const text = [o.kap, o.against].join(' ').toLowerCase(), months = ['ocak', 'şubat', 'mart', 'nisan', 'mayıs', 'haziran', 'temmuz', 'ağustos', 'eylül', 'ekim', 'kasım', 'aralık'];
+  const left = (Array.isArray(file && file.kap_sorun_taramasi_1_yil) ? file.kap_sorun_taramasi_1_yil : []).filter(x => /^ÖNEMLİ · /.test(x)).filter(x => {
+    const [y, m, d] = x.slice(9, 19).split('-');
+    return ![`${y}-${m}-${d}`, `${d}.${m}.${y}`, `${Number(d)}.${Number(m)}.${y}`, `${d}/${m}/${y}`, `${Number(d)} ${months[m - 1]}`].some(f => text.includes(f));
+  });
+  return left.length ? `şu önemli KAP bildirimlerini tarihiyle değerlendirmedin: ${left.map(x => clean(x.slice(9), 130)).join(' | ')}` : '';
+}
+
 // A target worked out from invented earnings: the profit per share in the sum against today's (price / P/E). 120 TL was written
 // for a share earning 27 (trial 2026-12-29).
 function profitGap(o, now) {
@@ -907,9 +877,6 @@ function profitGap(o, now) {
   const raw = m[1].replace(/[.,]$/, ''), claimed = Number(raw.includes(',') ? raw.replace(/\./g, '').replace(',', '.') : raw), eps = now.price / now.pe;
   return claimed > eps * 3 ? `hedef hesabındaki hisse başı kâr (${claimed}) bugünkünün (${eps.toFixed(2)}) ${(claimed / eps).toFixed(1)} katı, dayanağı yok` : '';
 }
-
-// Room a stop must leave below the price: tight stops sold THYAO and ALARK out of a move the thesis still expected.
-const stopRoom = (st, symbol, price) => { const m = (st.market || []).find(x => x.symbol === symbol); return Math.max(MIN_STOP_PCT / 100, m && m.atr > 0 && price > 0 ? Math.min(MAX_STOP_PCT / 100, 3 * m.atr / price) : 0); };
 
 // Everything about a buy, one topic per line, for the account's owner. Looked-at tools come from the robot's own log, not from the AI.
 function balanceText(file) {
@@ -924,8 +891,8 @@ function diaryEntry(d, o, symbol, status) {
   const until = new Date(Date.parse(isoDay() + 'T12:00:00Z') + days * 86400000).toISOString().slice(0, 10);
   const line = (name, text, n = 700) => String(text || '').trim() ? `${name}: ${clean(text, n)}` : '';
   return [`══ ${d.stamp} · ${symbol} · ${status} · fiyat ${tl(price)} ₺ · özsermayenin %${Number(o.budget_pct) || 10}'i`, line('KARARIM', o.plan),
-    `HEDEF: ${tl(Number(o.target))} ₺ (${pct(Number(o.target))}) · BEKLEME SÜRESİ: yaklaşık ${days} gün (${until}), hedef gelmezse uzatılabilir · FELAKET FRENİ: ${tl(Number(o.stop))} ₺ (${pct(Number(o.stop))})${o.stop_asked ? ` (yapay zekâ ${tl(Number(o.stop_asked))} istedi, çok yakındı)` : ''}`,
-    line('HEDEFİN HESABI', o.target_math), line('NEDEN ŞİMDİ', o.timing), line('TEKNİK', o.technical), line('BİLANÇO VE DEĞERLEME', o.fundamentals), line('NEDEN BATMAZ', o.solid), line('RESMÎ RAKAMLAR (robot, KAP raporundan)', (d.balance || {})[symbol]), line('HİKÂYE', o.story),
+    `HEDEF: ${tl(Number(o.target))} ₺ (${pct(Number(o.target))}) · BEKLEME SÜRESİ: yaklaşık ${days} gün (${until}), hedef gelmezse uzatılabilir · STOP: ${Number(o.stop) > 0 ? `${tl(Number(o.stop))} ₺ (${pct(Number(o.stop))})` : 'yok, kararı kendim vereceğim'}`,
+    line('HEDEFİN HESABI', o.target_math), line('NEDEN ŞİMDİ', o.timing), line('TEKNİK', o.technical), line('BİLANÇO VE DEĞERLEME', o.fundamentals), line('NEDEN BATMAZ', o.solid), line('RESMÎ RAKAMLAR (robot, KAP raporundan)', (d.balance || {})[symbol]), line('KAP KONTROLÜM', o.kap), line('KAP\'TA DİKKAT ÇEKENLER (robot, son 1 yıl)', (d.kap || {})[symbol], 900), line('HİKÂYE', o.story),
     line('KARŞI KANIT', o.against), line('ŞU OLURSA VAZGEÇERİM', o.exit_if), line('BAKTIKLARIM', (d.looked[symbol] || []).join(', ')), line('NASIL BULDUM', d.steps.join(' | '), 900),
     line('DEĞERLENDİRİP ALMADIKLARIM', d.passed.filter(x => !x.startsWith(symbol + ' ')).join('; '), 900), ''].filter((x, i, a) => x || i === a.length - 1);
 }
@@ -960,11 +927,10 @@ async function decide(b, ctx, st, kind, extra = {}) {
   const data = {
     mustResearch, files: [...held].map(s => fileText(s, files[s], true)).join('\n'),
     now: `${today} ${clock().hhmm}`, strategy: st.strategy, cash: st.pf.cash.value, equity: equityOf(st, prices), goal: goalText(st, equityOf(st, prices)),
-    buysToday: st.entries.filter(e => e.kind === 'trade' && e.side === 'AL' && e.day === today).length,
     candidates: lastCandidates ? freshLines.filter(l => / · ADAY · /.test(l) && l.startsWith(lastCandidates)).join('\n') : '',
     positions, recent, index: index.view, dataNote, sales: afterSales(st, prices), watch: watchNow,
     table: tableFor(detail, candles, held, stale), score: scoreText(st),
-    market: tools.fullTable(st.market, prices, held), count: st.market.length,
+    market: tools.fullTable(st.market.slice(0, TABLE_ROWS), prices, held), count: st.market.length,
     intraday: kind === 'preopen' ? '' : await intradayTable(b, followed),
     trigger: extra.trigger || '', forDay: extra.forDay || '',
   };
@@ -979,7 +945,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
     .map(p => { const own = list(answer.adjust).filter(a => sym(a.symbol) === p.symbol); return own.some(a => !thesisGap(a)) ? null : `${p.symbol}: ${own.length ? thesisGap(own[0]) : 'tez yazılmamış'}`; }).filter(Boolean);
   // The AI works step by step with the site's tools until it writes its final decision. A share it wants to buy without having
   // read its file gets the file and is asked again.
-  const opened = new Set(), tried = new Set(), steps = [], talk = [...messages], known = new Set(st.market.map(m => m.symbol));
+  const opened = new Set([...held].filter(s => files[s] && files[s].file && files[s].tech)), tried = new Set(), steps = [], talk = [...messages], known = new Set(st.market.map(m => m.symbol));
   const open = async wanted => {
     const all = [...new Set(wanted)].filter(s => known.has(s) || held.has(s)), names = all.slice(0, RESEARCH_MAX);
     if (!names.length) return { hata: 'hisse listesinde yok' };
@@ -988,10 +954,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
     names.forEach(s => { if (files[s].file && files[s].tech) opened.add(s); });
     return names.map(s => files[s].file || files[s].tech ? fileText(s, files[s], held.has(s)) : `### ${s}: dosyası alınamadı`).join('\n') + (all.length > names.length ? `\n(adım başına ${RESEARCH_MAX} dosya; açılmayan: ${all.slice(RESEARCH_MAX).join(' ')})` : '');
   };
-  // A stop too near the price is moved down to the nearest allowed place; the buy is not lost for it.
-  const widen = answer => { for (const o of list(answer.orders).filter(isBuy)) { const x = sym(o.symbol), p = prices[x], most = r2(p * (1 - stopRoom(st, x, p))); if (Number(o.stop) > most) { o.stop_asked = o.stop; o.stop = most; } } };
-  const nearStop = o => { const p = prices[sym(o.symbol)], most = p * (1 - stopRoom(st, sym(o.symbol), p)); return Number(o.stop) > 0 && Number(o.stop) <= most * 1.001 ? '' : `stop fiyata çok yakın, en fazla ${r2(most)} olmalı`; };
-  const buyGap = o => thesisGap(o) || nearStop(o) || profitGap(o, { price: prices[sym(o.symbol)], pe: (st.market.find(m => m.symbol === sym(o.symbol)) || {}).pe });
+  const buyGap = o => thesisGap(o) || (files[sym(o.symbol)]?.file && !Array.isArray(files[sym(o.symbol)].file.kap_son_150_gun) ? 'KAP haberleri okunamadı' : '') || kapGap(o, (files[sym(o.symbol)] || {}).file) || profitGap(o, { price: prices[sym(o.symbol)], pe: (st.market.find(m => m.symbol === sym(o.symbol)) || {}).pe });
   // How thoroughly, never what: which shares and which signs is the AI's choice.
   const seen = {}, saw = (x, what) => { if (known.has(x) || held.has(x)) (seen[x] = seen[x] || new Set()).add(what); };
   const used = new Set(), looked = { grafik: new Set(), kurumlar: new Set() };
@@ -1000,8 +963,8 @@ async function decide(b, ctx, st, kind, extra = {}) {
     if (mustResearch && !used.has('tara') && !used.has('kurum_tarama')) text.push('kendi taramanı yapmadın');
     const fresh = [...tried].filter(x => !held.has(x)).length;
     if (mustResearch && fresh < 3) text.push(`elinde olmayan ${fresh} hisse inceledin, en az 3 gerekli`);
-    for (const x of [...new Set(list(answer.orders).filter(isBuy).map(o => sym(o.symbol)))].filter(x => st.tradable.has(x) && !held.has(x)).slice(0, 3)) {
-      if (!tried.has(x)) todo.push({ arac: 'incele', hisse: x });
+    for (const x of [...new Set(list(answer.orders).filter(isBuy).map(o => sym(o.symbol)))].filter(x => st.tradable.has(x) && !((opened.has(x) || tried.has(x)) && looked.grafik.has(x) && looked.kurumlar.has(x))).slice(0, 3)) {
+      if (!tried.has(x) && !opened.has(x)) todo.push({ arac: 'incele', hisse: x });
       if (!looked.grafik.has(x)) todo.push({ arac: 'grafik', hisse: x, periyot: 'G', mum: 40 }, { arac: 'grafik', hisse: x, periyot: 'H', mum: 30 });
       if (!looked.kurumlar.has(x)) todo.push({ arac: 'kurumlar', hisse: x, gun: 10 });
     }
@@ -1032,17 +995,16 @@ async function decide(b, ctx, st, kind, extra = {}) {
     }
   } catch (e) { blocked.push('araştırma yarıda kaldı (' + clean(e.message, 80) + ')'); if (!ai.market_view) throw e; ai.orders = []; }
   if (!ai.market_view && !Array.isArray(ai.orders)) throw new Error('Yapay zekâ son kararını yazmadı');
-  const researched = opened.size > 0;
+  const researched = tried.size > 0 || opened.size > 0;
   const unopened = [...tried].filter(x => !opened.has(x));
   if (unopened.length) blocked.push(unopened.join(' ') + ': dosyaları alınamadı');
   if (researched) try {
       // One chance to complete missing evidence, with the files in front of it. Only the named shares' theses are taken; no new orders.
-      widen(ai);
       const incomplete = [...list(ai.orders).filter(o => isBuy(o) && buyGap(o)).map(o => `${sym(o.symbol)} (alım): ${buyGap(o)}`), ...thesisGaps(ai).map(g => g.replace(':', ' (elinde):'))];
       if (incomplete.length) {
         const fix = (await askAI(b, [...talk, { role: 'assistant', content: JSON.stringify(ai) }, { role: 'user', content: fixPrompt(incomplete) }], 16000, 'medium')).data;
-        const fixes = list(fix.theses).filter(x => x && !thesisGap(x));
-        const part = x => Object.fromEntries(['technical', 'fundamentals', 'story', 'timing', 'solid', 'plan', 'stop', 'against', 'target_math', 'target', 'horizon_days', 'exit_if'].filter(k => x[k] !== undefined).map(k => [k, x[k]]));
+        const fixes = list(fix.theses).filter(x => x && !thesisGap(x) && !(kapGap(x, (files[sym(x.symbol)] || {}).file) && !held.has(sym(x.symbol))));
+        const part = x => Object.fromEntries(['technical', 'fundamentals', 'story', 'timing', 'solid', 'kap', 'plan', 'stop', 'against', 'target_math', 'target', 'horizon_days', 'exit_if'].filter(k => x[k] !== undefined).map(k => [k, x[k]]));
         ai.orders = list(ai.orders).map(o => { const x = isBuy(o) && buyGap(o) && fixes.find(q => sym(q.symbol) === sym(o.symbol)); return x ? { ...o, ...part(x) } : o; });
         for (const x of fixes) if (held.has(sym(x.symbol))) {
           const own = ai.adjust.find(a => sym(a.symbol) === sym(x.symbol));
@@ -1050,7 +1012,6 @@ async function decide(b, ctx, st, kind, extra = {}) {
         }
       }
   } catch (e) { blocked.push('eksik tezler tamamlatılamadı (' + clean(e.message, 80) + ')'); }
-  widen(ai);
   const left = calls(ai).length ? { text: 'araştırma bitmeden adım hakkı doldu', todo: [] } : shortfall(ai);
   if (left.text && list(ai.orders).some(isBuy)) blocked.push('alımlar yapılmadı: ' + left.text);
   // Constitution: no buy without a file that was read and a thesis with a price and a date.
@@ -1068,24 +1029,8 @@ async function decide(b, ctx, st, kind, extra = {}) {
     if (forShare && forShare !== sym(o.symbol)) blocked.push(`${sym(o.symbol)} satışı: ${forShare} alımı içindi`);
     return !forShare || forShare === sym(o.symbol);
   });
-  // A holding inside its term is sold only for a stated change; the buy that sale was to pay for goes with it.
-  const funded = [], kept = [], changes = [];
-  orders = orders.filter(o => {
-    if (isBuy(o)) return true;
-    const s = sym(o.symbol), p = positions.find(x => x.symbol === s);
-    const next = sym(o.replaced_by) || list(ai.orders).filter(isBuy).map(x => sym(x.symbol)).find(x => new RegExp(`(^|[^A-Z0-9])${x}([^A-Z0-9]|$)`).test(String(o.reason || '').toUpperCase())) || '';
-    const until = p && p.thesis ? ((st.theses.find(l => l.includes(` · ${s} · `)) || '').match(/· vade (\d{4}-\d{2}-\d{2})/) || [])[1] : '';
-    const gap = saleGap({ ...o, replaced_by: next }, p, until);
-    if (gap) { blocked.push(`${s} satışı: ${gap}`); if (next) funded.push(next); return false; }
-    if (next) kept.push(next);
-    if (String(o.changed_now || '').trim()) changes.push(`DEĞİŞEN · ${s} · ${clean(o.changed_before, 160)} → ${clean(o.changed_now, 200)}`);
-    return true;
-  });
-  orders = orders.filter(o => {
-    const drop = isBuy(o) && funded.includes(sym(o.symbol)) && !kept.includes(sym(o.symbol));
-    if (drop) blocked.push(`${sym(o.symbol)}: parası yapılmayan satıştan gelecekti`);
-    return !drop;
-  });
+  // Selling is the AI's call; what it says has changed is kept for the diary.
+  const changes = orders.filter(o => !isBuy(o) && String(o.changed_now || '').trim()).map(o => `DEĞİŞEN · ${sym(o.symbol)} · ${clean(o.changed_before, 160)} → ${clean(o.changed_now, 200)}`);
   const stamp = `${today} ${clock().hhmm}`;
   const label = { preopen: 'açılış seansı', session: 'seans içi', trigger: 'tetik: ' + clean(extra.trigger, 120), close: 'kapanış', night: 'akşam analizi · için ' + extra.forDay }[kind];
   const head = [`${stamp} · KARAR · ${provider} · ${label} · ${clean(ai.market_view, 240)}`];
@@ -1101,20 +1046,20 @@ async function decide(b, ctx, st, kind, extra = {}) {
   if (gaps.length) head.unshift(`${stamp} · NOT · eldekilerin eksik tezi: ${gaps.join('; ')}`);
   if (blocked.length) head.unshift(`${stamp} · NOT · uygulanmayan emirler: ${blocked.join('; ')}`);
   const theses = [], adjusted = new Set(), peOf = x => { const m = st.market.find(q => q.symbol === x); return m ? { pe: m.pe, price: prices[x] || m.price } : null; };
-  for (const a of list(ai.adjust).slice(0, LIMITS.positions * 2)) {
+  for (const a of list(ai.adjust)) {
     const p = positions.find(x => x.symbol === sym(a.symbol));
     // A share sold in full in this same decision needs no thesis or new levels.
     if (!p || adjusted.has(p.symbol) || orders.some(o => !isBuy(o) && sym(o.symbol) === p.symbol && Number(o.sell_pct || 100) >= 100)) continue;
-    if (!a.stop && !a.technical && a.target === undefined) continue;
+    if (a.stop === undefined && !a.technical && a.target === undefined) continue;
     adjusted.add(p.symbol);
     const full = list(ai.adjust).find(x => sym(x.symbol) === p.symbol && !thesisGap(x));
     if (full) theses.push(thesisLine(stamp, p.symbol, { ...full, target: Number(full.target) > 0 ? full.target : p.target }, p.thesis ? 'GÜNCELLEME' : 'TEZ', peOf(p.symbol)));
-    const price = prices[p.symbol] || Infinity, asked = Number(a.stop) || 0;
-    // Constitution: a stop never moves down. Unchanged levels are not written again.
-    const stop = asked > 0 && asked <= price * (1 - stopRoom(st, p.symbol, price)) * 1.001 ? Math.max(asked, p.stop || 0) : p.stop || 0;
+    const price = prices[p.symbol] || Infinity, asked = Number(a.stop);
+    // The stop may go up, down or away (0). One at or above the price is ignored. Unchanged levels are not written again.
+    const stop = a.stop === undefined || a.stop === null || a.stop === '' || !(asked >= 0 && asked < price) ? p.stop || 0 : asked;
     const wanted = a.target === undefined || a.target === null ? p.target || 0 : Number(a.target) || 0;
     const target = wanted === 0 || wanted > price ? wanted : p.target || 0;
-    if (!stop || (stop === (p.stop || 0) && target === (p.target || 0))) continue;
+    if ((stop === (p.stop || 0) && target === (p.target || 0))) continue;
     head.unshift(`${stamp} · AYAR · ${p.symbol} · stop ${tl(stop)} · hedef ${tl(target)} · ${clean(a.reason, 120)}`);
   }
   const universe = new Set(st.universe.map(u => u.symbol));
@@ -1126,7 +1071,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
     .slice(0, 14);
   if (watch.length) head.unshift(`${stamp} · İZLEME · ${watch.join(', ')}`);
   const drawings = Object.fromEntries(Object.entries(files).filter(([, f]) => f.drawings.length).map(([s, f]) => [s, f.drawings]));
-  return { balance: Object.fromEntries([...opened].map(x => [x, balanceText(files[x].file)])), looked: Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, [...v]])), steps, passed: list(ai.research_notes).filter(n => n && opened.has(sym(n.symbol))).map(n => `${sym(n.symbol)} (${clean(n.verdict, 12)}): ${clean(n.note, 200)}`), head, orders, provider, prices, watch, levels, drawings, theses, peOf, stamp, dataNote: `${st.market.length} hisse tarandı${researched ? ', ' + [...opened].join(' ') + ' araştırıldı' : ''}` };
+  return { kap: Object.fromEntries([...opened].map(x => [x, list((files[x].file || {}).kap_sorun_taramasi_1_yil).map(k => clean(k, 170)).join(' | ')])), balance: Object.fromEntries([...opened].map(x => [x, balanceText(files[x].file)])), looked: Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, [...v]])), steps, passed: list(ai.research_notes).filter(n => n && opened.has(sym(n.symbol))).map(n => `${sym(n.symbol)} (${clean(n.verdict, 12)}): ${clean(n.note, 200)}`), head, orders, provider, prices, watch, levels, drawings, theses, peOf, stamp, dataNote: `${st.market.length} hisse tarandı${researched ? ', ' + [...opened].join(' ') + ' araştırıldı' : ''}` };
 }
 
 // Theses of the orders that were placed, plus rewritten ones; the note keeps every thesis (newest first).
@@ -1254,7 +1199,7 @@ async function tick(b, ctx) {
   const lead = new Set(st.market.slice(0, 100).map(m => m.symbol)), sample = lead.size ? st.universe.filter(u => lead.has(u.symbol)) : st.universe;
   if (ph === 'session' && sample.filter(u => ['REGULAR', 'OPEN'].includes(String(u.state || '').toUpperCase())).length <= sample.length / 2) ph = 'closed';
   const prices = Object.fromEntries(st.universe.map(u => [u.symbol, u.price]));
-  const summary = () => `${st.pf.positions.length}/${LIMITS.positions} pozisyon · nakit ${tl(st.pf.cash.value)} ₺ · özsermaye ${tl(equityOf(st, prices))} ₺ (${tl((equityOf(st, prices) / START_CAPITAL - 1) * 100)}%)`;
+  const summary = () => `${st.pf.positions.length} pozisyon · nakit ${tl(st.pf.cash.value)} ₺ · özsermaye ${tl(equityOf(st, prices))} ₺ (${tl((equityOf(st, prices) / START_CAPITAL - 1) * 100)}%)`;
   if (!st.journal.exists) {
     st.journal.lines = [`${today} ${c.hhmm} · Başlangıç · ${tl(START_CAPITAL)} ₺ sanal sermaye. Kararları yapay zekâ verir (Gemini, yedek Groq).`];
     await writeNote(b, ctx, JOURNAL_TITLE, st.journal.lines);
@@ -1322,7 +1267,7 @@ async function tick(b, ctx) {
   if (!evening || done) return `seans kapalı · ${done ? forDay + ' emirleri hazır' : 'akşam analizi 18:15 sonrası'} · ${summary()}`;
   const d = await decide(b, ctx, st, 'night', { forDay });
   const stamp = `${today} ${clock().hhmm}`;
-  const orders = d.orders.slice(0, LIMITS.ordersPerDecision);
+  const orders = [...d.orders];
   // Stops broken at the close become sell orders even if the AI kept the position.
   for (const p of positionView(st, prices)) {
     const selling = orders.some(o => String(o.symbol || '').toUpperCase() === p.symbol && String(o.side || '').toUpperCase() === 'SELL');
@@ -1330,7 +1275,7 @@ async function tick(b, ctx) {
   }
   const lines = orders.map(o => {
     const sell = String(o.side || '').toUpperCase() === 'SELL';
-    return `${stamp} · EMİR · ${sell ? 'SAT' : 'AL'} · ${String(o.symbol || '').toUpperCase().replace(/^BIST:/, '')} · %${sell ? (Number(o.sell_pct) || 100) : (Number(o.budget_pct) || 10)}${Number(o.stop) > 0 ? ' · stop ' + tl(Number(o.stop)) : ''}${Number(o.target) > 0 ? ' · hedef ' + tl(Number(o.target)) : ''} · için ${forDay} · ${clean(o.reason, 140)}`;
+    return `${stamp} · EMİR · ${sell ? 'SAT' : 'AL'} · ${String(o.symbol || '').toUpperCase().replace(/^BIST:/, '')} · %${sell ? (Number(o.sell_pct) || 100) : (Number(o.budget_pct) || 10)}${o.stop !== undefined && o.stop !== null && o.stop !== '' && Number(o.stop) >= 0 ? ' · stop ' + tl(Number(o.stop)) : ''}${Number(o.target) > 0 ? ' · hedef ' + tl(Number(o.target)) : ''} · için ${forDay} · ${clean(o.reason, 140)}`;
   });
   await save([...lines.reverse(), ...d.head]);
   await saveTheses(b, ctx, st, d, orders.map(o => String(o.symbol || '').toUpperCase().replace(/^BIST:/, '')));
@@ -1341,5 +1286,5 @@ async function tick(b, ctx) {
 
 module.exports = {
   traderStep: { name: 'Sanal trader (yapay zekâ)', run: tick },
-  traderTick: tick, analyse, parseJournal, phase, decide, execute, positionView, fileText, profitGap, thesisLine, thesisGap, saleGap, balanceText, diaryEntry, stopRoom, isFresh, SYSTEM,
+  traderTick: tick, analyse, parseJournal, phase, decide, execute, positionView, fileText, profitGap, thesisLine, thesisGap, kapGap, balanceText, diaryEntry, isFresh, SYSTEM,
 };

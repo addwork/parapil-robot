@@ -45,12 +45,16 @@ noktası üzerinden Gemini'ye sorar; Gemini yanıt vermezse veya bozuk yanıt ve
 - **İşlemsiz deneme:** `ROBOT_TRADER_DENEME=1` ile not, işlem ve grafik kaydı yapılmaz, yalnızca konsola yazılır.
 - **Haftalık:** cuma akşamı / hafta sonu kendi sonuçlarına bakar, "Strateji defteri (robot)" notunu yeniden yazar.
 - **Ana amaç (2026-12-29):** yükseliş başlamadan hisseyi bulmak. Hisseyi hangi işarete göre seçeceğini yapay zekâ belirler; robot ön eleme yapmaz,
-  300 hissenin tamamını gönderir.
-- **Alım felsefesi (sabir-v9, 2026-12-29):** sağlam şirketin sıkışmış, henüz yükselmemiş hissesini al, hedefe kadar bekle; süre önemli değil. Trader 2026-12-29
-  17:56'da sıfır hisseyle yeniden başlatıldı; `FRESH_FROM` öncesindeki emir ve kayıtlar yeni sürümde kullanılmaz.
+  en çok işlem gören 300 hisseyi gönderir; `tara` borsadaki bütün hisselere ulaşır.
+- **Alım felsefesi (ozgur-v10, 2026-12-29):** ucuz kalmış ya da yükselmiş ama önünde hâlâ yer olan sağlam şirketi bul, hedefe kadar bekle. Alım-satım sınırı
+  yok: hangi hisse (borsadaki hepsi), kaç hisse, ne kadar para, stop koyup koymamak, zararda ekleme (ortalama düşürme) ve satış yapay zekânın kararı.
+  Trader 2026-12-29 17:56'da sıfır hisseyle yeniden başlatıldı; `FRESH_FROM` öncesindeki emir ve kayıtlar kullanılmaz.
+- **Kalan korumalar (sınır değil, hata önleme):** yalnız eldeki nakit; dosyası okunmamış, KAP'ına bakılmamış ya da nedeni yazılmamış hisse alınmaz; uydurma sayı
+  kabul edilmez; defter okunamazsa işlem yapılmaz.
+- **KAP kontrolü:** site son 1 yılın bildirimlerinde sorun arar (`kap_sorun_taramasi_1_yil`); "ÖNEMLİ" işaretlileri tarihiyle değerlendirmeyen alım uygulanmaz.
+- **Maliyetinin %10'dan çok altındaki hisse:** her kararda ekle / tut / sat nedeni istenir.
 - **Alım günlüğü (robot) notu:** her alımın kararı, hedefi, bekleme süresi, neden batmayacağı, resmî bilanço rakamları, baktığı araçlar ve
   değerlendirip almadığı hisseler; satışlar da buraya düşer.
-- **Felaket freni:** stop fiyata en az %8, oynak hissede 3 ATR (en çok %15) uzak olur; daha yakını robot açar, yakına yükseltme uygulanmaz.
 - **Aday listesi:** beğenip almadığı hisseler deftere "ADAY" satırıyla yazılır, sonraki kararda önce onlara bakar.
 - **Araştırma (`araclar.js`):** yapay zekâ kararından önce en çok 5 adımda sitenin araçlarını kullanır: kendi taraması (`tara`), hisse dosyası
   (`incele`: teknik analiz `teknik.js`, KAP raporu, değerleme, haberler), mumlar (`grafik`, 15 dakikadan aylığa), Piyasalar'ın 49 göstergesi
@@ -64,8 +68,8 @@ noktası üzerinden Gemini'ye sorar; Gemini yanıt vermezse veya bozuk yanıt ve
   yapılmaz (`saleGap`). Stop ve hedef satışları bu şarta bağlı değildir. Geçerli değişiklik deftere "DEĞİŞEN" satırıyla yazılır.
 - **Çizimler:** incelenen her hissenin destek/direnç bölgeleri, trend çizgileri ve formasyonu Piyasalar grafiğine çizilir ve saklanır;
   yalnız yeniden incelenen hissenin eski analizi yenilenir (en çok 400 çizim).
-- **Anayasa:** yalnız nakit; alım yalnız en çok işlem gören 300 hisseden; özsermayenin %5'inden küçük alım yok; stop
-  aşağı inmez; defter okunamazsa işlem yapılmaz. Hedef fiyat isteğe bağlıdır. En fazla 10 pozisyon, işlemde %0,2 komisyon.
+- **İşlem:** borsadaki bütün hisseler, yalnız nakit; stop isteğe bağlı, yükseltilir, indirilir ya da kaldırılır;
+  defter okunamazsa işlem yapılmaz. Hedefe ya da kendi koyduğu stopa gelen hisse satılır. İşlemde %0,2 komisyon.
 - Defter: "Trader defteri (robot)" notu (her işlem ve gerekçesi). Uç noktada günlük 80 çağrı sınırı vardır.
 - **Piyasalar sayfası:** yapay zekânın takip ettiği hisseler "Trader takip (robot)" izleme listesinde; destek (yeşil) ve
   direnç (kırmızı) çizgilerini ve her pozisyon için giriş/hedef/stop kutusunu grafiğe çizer. Robot yalnızca kendi

@@ -116,7 +116,7 @@ async function run(b, q, d) {
 const label = q => { const a = String(q && q.arac || '?'); return a === 'tara' ? 'tara ' + (Array.isArray(q.kosullar) ? q.kosullar : []).map(c => [].concat(c).join('')).join(' ') : a === 'incele' ? 'incele ' + [].concat(q.hisseler || q.hisse || []).join(' ') : a === 'kurum_tarama' ? `kurum taraması ${q.kurum || 'yogunlasma'} ${q.yon || 'al'} ${q.gun || 5}g` : [a, q.hisse, q.ad, q.periyot].filter(Boolean).join(' '); };
 
 const HELP = `SİTENİN ARAÇLARI (istediğini, istediğin sırayla kullan; her araç "araclar" listesine bir satır):
-- {"arac":"tara","kosullar":[["alan","<",30],["alan1",">","alan2"]],"sirala":["alan","artan|azalan"],"adet":25} → 300 hissede kendi taraman. Alanlar: ${Object.entries(FIELDS).map(([k, v]) => k + '=' + v[0]).join(', ')}
+- {"arac":"tara","kosullar":[["alan","<",30],["alan1",">","alan2"]],"sirala":["alan","artan|azalan"],"adet":25} → borsadaki bütün hisselerde kendi taraman. Alanlar: ${Object.entries(FIELDS).map(([k, v]) => k + '=' + v[0]).join(', ')}
 - {"arac":"incele","hisseler":["GARAN","MPARK"]} → hissenin tam dosyası: teknik analiz (trend, yapı, kırılım, uyumsuzluk, sıkışma, formasyon, seviyeler), bilanço, değerleme, analist hedefleri, KAP. ALACAĞIN HİSSE İÇİN ZORUNLU.
 - {"arac":"grafik","hisse":"GARAN","periyot":"G","mum":60} → mumların kendisi (açılış, yüksek, düşük, kapanış, hacim). Periyotlar: 15D=15 dakika, 1S=1 saat, 4S=4 saat, G=günlük, H=haftalık, A=aylık
 - {"arac":"gosterge","hisse":"GARAN","ad":"obv","periyot":"G","ayar":[],"son":10} → göstergenin son değerleri. Göstergeler: ${Object.entries(INDICATORS).map(([k, v]) => k + ' (' + v + ')').join(', ')}
