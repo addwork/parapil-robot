@@ -65,7 +65,7 @@ const SESSION_REVIEW_MIN = 120;          // AI review interval during the sessio
 const STRATEGY_VERSION = 'ozgur-v10';
 // 2026-12-29 17:56: the user had everything sold and the trader starts again from cash. Orders, comments and scores from before
 // this moment belong to the old strategy (its last run that evening still wrote orders) and are neither filled nor shown to the AI.
-const FRESH_FROM = '2026-12-29 18:20';
+const FRESH_FROM = '2026-12-29 18:36';
 const isFresh = line => String(line).slice(0, 16) >= FRESH_FROM;
 const DIARY_TITLE = 'Alım günlüğü (robot)';
 // ROBOT_TRADER_DENEME=1: full dry run – reads and asks the AI, but writes no note, trade or chart.
@@ -1052,7 +1052,11 @@ async function decide(b, ctx, st, kind, extra = {}) {
     names.forEach(s => { if (files[s].file && files[s].tech) opened.add(s); });
     return names.map(s => files[s].file || files[s].tech ? fileText(s, files[s], held.has(s)) : `### ${s}: dosyası alınamadı`).join('\n') + (all.length > names.length ? `\n(adım başına ${RESEARCH_MAX} dosya; açılmayan: ${all.slice(RESEARCH_MAX).join(' ')})` : '');
   };
-  const buyGap = o => thesisGap(o) || (files[sym(o.symbol)]?.file && !Array.isArray(files[sym(o.symbol)].file.kap_son_150_gun) ? 'KAP haberleri okunamadı' : '') || kapGap(o, (files[sym(o.symbol)] || {}).file) || profitGap(o, { price: prices[sym(o.symbol)], pe: (st.market.find(m => m.symbol === sym(o.symbol)) || {}).pe });
+  // What stops a buy: no reasons at all, unread or passed-over KAP trouble, invented earnings. A thesis that is only written poorly is
+  // sent back once for completion and then bought anyway with a note (three good orders were lost to missing sentences, 2026-12-29).
+  const bareOrder = o => ['technical', 'fundamentals', 'timing', 'plan'].filter(k => String(o[k] || '').trim().length >= 20).length < 2 ? 'alım nedeni yazılmamış' : '';
+  const mustGap = o => bareOrder(o) || (String(o.kap || '').trim().length < 30 ? 'KAP kontrolü yazılmamış' : '') || (files[sym(o.symbol)]?.file && !Array.isArray(files[sym(o.symbol)].file.kap_son_150_gun) ? 'KAP haberleri okunamadı' : '') || kapGap(o, (files[sym(o.symbol)] || {}).file) || profitGap(o, { price: prices[sym(o.symbol)], pe: (st.market.find(m => m.symbol === sym(o.symbol)) || {}).pe });
+  const buyGap = o => thesisGap(o) || mustGap(o);
   // How thoroughly, never what: which shares and which signs is the AI's choice.
   const seen = {}, saw = (x, what) => { if (known.has(x) || held.has(x)) (seen[x] = seen[x] || new Set()).add(what); };
   const used = new Set(), looked = { grafik: new Set(), kurumlar: new Set() };
@@ -1101,9 +1105,9 @@ async function decide(b, ctx, st, kind, extra = {}) {
       const incomplete = [...list(ai.orders).filter(o => isBuy(o) && buyGap(o)).map(o => `${sym(o.symbol)} (alım): ${buyGap(o)}`), ...thesisGaps(ai).map(g => g.replace(':', ' (elinde):'))];
       if (incomplete.length) {
         const fix = (await askAI(b, [...talk, { role: 'assistant', content: JSON.stringify(ai) }, { role: 'user', content: fixPrompt(incomplete) }], 16000, 'medium')).data;
-        const fixes = list(fix.theses).filter(x => x && !thesisGap(x) && !(kapGap(x, (files[sym(x.symbol)] || {}).file) && !held.has(sym(x.symbol))));
-        const part = x => Object.fromEntries(['technical', 'fundamentals', 'story', 'timing', 'solid', 'kap', 'plan', 'stop', 'against', 'target_math', 'target', 'horizon_days', 'exit_if'].filter(k => x[k] !== undefined).map(k => [k, x[k]]));
-        ai.orders = list(ai.orders).map(o => { const x = isBuy(o) && buyGap(o) && fixes.find(q => sym(q.symbol) === sym(o.symbol)); return x ? { ...o, ...part(x) } : o; });
+        const given = list(fix.theses).filter(Boolean), fixes = given.filter(x => !thesisGap(x) && !(kapGap(x, (files[sym(x.symbol)] || {}).file) && !held.has(sym(x.symbol))));
+        const part = x => Object.fromEntries(['technical', 'fundamentals', 'story', 'timing', 'solid', 'kap', 'plan', 'stop', 'against', 'target_math', 'target', 'horizon_days', 'exit_if'].filter(k => x[k] !== undefined && x[k] !== null && x[k] !== '').map(k => [k, x[k]]));
+        ai.orders = list(ai.orders).map(o => { const x = isBuy(o) && buyGap(o) && given.find(q => sym(q.symbol) === sym(o.symbol)); return x ? { ...o, ...part(x) } : o; });
         for (const x of fixes) if (held.has(sym(x.symbol))) {
           const own = ai.adjust.find(a => sym(a.symbol) === sym(x.symbol));
           if (own) Object.assign(own, part(x)); else (ai.adjust = list(ai.adjust)).push({ symbol: sym(x.symbol), ...part(x), reason: 'tez tamamlandı' });
@@ -1113,12 +1117,13 @@ async function decide(b, ctx, st, kind, extra = {}) {
   const left = calls(ai).length ? { text: 'araştırma bitmeden adım hakkı doldu', todo: [] } : shortfall(ai);
   if (left.text && list(ai.orders).some(isBuy)) blocked.push('alımlar yapılmadı: ' + left.text);
   // Constitution: no buy without a file that was read and a thesis with a price and a date.
-  const refused = [];
+  const refused = [], thin = [];
   let orders = list(ai.orders).filter(o => {
     if (!isBuy(o)) return true;
     const s = sym(o.symbol), f = files[s];
-    const missing = left.text ? 'araştırma eksik' : !opened.has(s) || !f || !f.file || !f.tech ? 'araştırılmadı' : buyGap(o) || (!(Number(o.target) > (prices[s] || Infinity)) ? 'hedefi geçersiz' : '');
+    const missing = left.text ? 'araştırma eksik' : !opened.has(s) || !f || !f.file || !f.tech ? 'araştırılmadı' : mustGap(o) || (!(Number(o.target) > (prices[s] || Infinity)) ? 'hedefi geçersiz' : '');
     if (missing) { blocked.push(`${s}: ${missing}`); refused.push(s); }
+    else { if (thesisGap(o)) thin.push(`${s}: ${thesisGap(o)}`); if (!(Number(o.horizon_days) > 0)) o.horizon_days = 90; }
     return !missing;
   });
   // A sale made to pay for a refused buy is refused with it; otherwise the robot drifts into cash.
@@ -1151,6 +1156,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
   for (const c of changes) head.unshift(`${stamp} · ${c}`);
   const gaps = thesisGaps(ai);
   if (gaps.length) head.unshift(`${stamp} · NOT · eldekilerin eksik tezi: ${gaps.join('; ')}`);
+  if (thin.length) head.unshift(`${stamp} · NOT · gerekçesi eksik yazılan alımlar: ${thin.join('; ')}`);
   if (blocked.length) head.unshift(`${stamp} · NOT · uygulanmayan emirler: ${blocked.join('; ')}`);
   const theses = [], adjusted = new Set(), peOf = x => { const m = st.market.find(q => q.symbol === x); return m ? { pe: m.pe, price: prices[x] || m.price } : null; };
   for (const a of list(ai.adjust)) {
