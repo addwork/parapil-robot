@@ -142,32 +142,50 @@ async function notesCycle(b, ctx) {
 }
 
 // ---- Categories: create → rename → delete ----
+// Waits for the saved change itself, not a fixed time: on a slow machine the page is still the old one after 2.5 s (Edge, 2026-12-30).
+async function shows(b, test, ms = 25000) {
+  let message = '';
+  for (const end = Date.now() + ms; ;) {
+    if (await b.eval(`document.readyState === 'complete' && !!document.querySelector('#catTable') && (${test})`).catch(() => false)) return '';
+    message = await b.eval(`(document.querySelector('.swal2-popup') || {}).innerText || ''`).catch(() => '') || message;
+    if (Date.now() > end) return ' (25 sn beklendi' + (message ? '; sitenin mesajı: ' + message.replace(/\s+/g, ' ').slice(0, 120) : '') + ')';
+    await sleep(500);
+  }
+}
+async function deleteCategory(b, row) {
+  await b.eval(`(() => { const row = ${row}; const del = row.querySelector('.btn-del'); if (del) del.setAttribute('data-robot-target', 'cat-del'); return !!del; })()`);
+  await b.click('[data-robot-target="cat-del"]');
+  await swalConfirm(b);
+  await settle(b, 1000);
+  const late = await shows(b, `!${row}`);
+  if (late) throw new Error('Kategori silinemedi' + late);
+  await closeSwal(b);
+}
 async function categoriesCycle(b, ctx) {
   await go(b, ctx, 'categories.php');
+  const rowSel = name => `(() => { const row = [...document.querySelectorAll('#catTable tbody tr[data-category-id]')].find(tr => (tr.querySelector('td') || {}).textContent?.includes(${JSON.stringify(name)})); return row; })()`;
+  // Leftover of an interrupted earlier run.
+  for (let n = 0; n < 3 && await b.eval(`!!${rowSel('Robot kat ')}`); n++) await deleteCategory(b, rowSel('Robot kat '));
   const name = 'Robot kat ' + hhmm().replace(':', '');
   await b.fill('#addCatName', name);
   await b.select('#addCatType', 'expense').catch(() => {});
   await b.eval(`(() => { const btn = document.querySelector('#addCatName').form.querySelector('button[type="submit"]'); btn.setAttribute('data-robot-target', 'cat-add'); return true; })()`);
   await b.click('[data-robot-target="cat-add"]');
-  await settle(b, 2500);
+  await settle(b, 1000);
+  let late = await shows(b, `!!${rowSel(name)}`);
+  if (late) throw new Error('Kategori eklendi ama tabloda görünmüyor' + late);
   await closeSwal(b);
-  const rowSel = name => `(() => { const row = [...document.querySelectorAll('#catTable tbody tr[data-category-id]')].find(tr => (tr.querySelector('td') || {}).textContent?.includes(${JSON.stringify(name)})); return row; })()`;
-  if (!(await b.eval(`!!${rowSel(name)}`))) throw new Error('Kategori eklendi ama tabloda görünmüyor');
   await b.eval(`(() => { const row = ${rowSel(name)}; row.querySelector('.btn-edit').setAttribute('data-robot-target', 'cat-edit'); return true; })()`);
   await b.click('[data-robot-target="cat-edit"]');
   await b.waitFor('#editCatName');
   const renamed = name + ' D';
   await b.fill('#editCatName', renamed);
   await b.click('#editModal button[type="submit"]');
-  await settle(b, 2500);
+  await settle(b, 1000);
+  late = await shows(b, `!!${rowSel(renamed)}`);
+  if (late) throw new Error('Kategori yeniden adlandırılamadı' + late);
   await closeSwal(b);
-  if (!(await b.eval(`!!${rowSel(renamed)}`))) throw new Error('Kategori yeniden adlandırılamadı');
-  await b.eval(`(() => { const row = ${rowSel(renamed)}; const del = row.querySelector('.btn-del'); if (del) del.setAttribute('data-robot-target', 'cat-del'); return !!del; })()`);
-  await b.click('[data-robot-target="cat-del"]');
-  await swalConfirm(b);
-  await settle(b, 2500);
-  await closeSwal(b);
-  if (await b.eval(`!!${rowSel(renamed)}`)) throw new Error('Kategori silinemedi');
+  await deleteCategory(b, rowSel(renamed));
   return 'kategori eklendi, yeniden adlandırıldı, silindi';
 }
 
