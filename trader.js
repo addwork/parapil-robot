@@ -301,7 +301,7 @@ async function sellOnSite(b, ctx, position, lots, price, reason) {
 // ---- Market data through the site's own APIs (robot session); candles are cached for the whole run ----
 // Daily candles come from the site's cache when it is fresh; never start many provider refreshes at once
 // (100 at once used to fill the hosting's concurrent-process limit and slow the whole site).
-const memory = { awayUntil: 0, levels: [], hits: {}, alarmed: {}, glanceAt: 0, calls: 0, candles: {}, universe: [], universeAt: 0, market: [], marketAt: 0, files: {}, index: [], month: null, capitalOk: false, journal: [] };
+const memory = { awayUntil: 0, levels: [], hits: {}, alarmed: {}, glanceAt: 0, calls: 0, candles: {}, universe: [], universeAt: 0, market: [], marketAt: 0, files: {}, index: [], month: null, capitalOk: false, journal: [], requestTries: 0 };
 
 async function fetchUniverse(b, ctx) {
   if (Date.now() - memory.universeAt < 60000 && memory.universe.length) return memory.universe;
@@ -604,7 +604,10 @@ HİSSELER — en çok işlem gören ${Math.min(TABLE_ROWS, d.count)} hisse (işl
 durum=ELDE portföyünde, TEDBİR borsa tedbiri altında:
 ${d.market}
 
-ADAY LİSTEN (önceki kararlarında beğenip almadıkların; önce bunları yeniden değerlendir):
+${d.requests && d.requests.length ? `SİTE SAHİBİNİN BAKMANI İSTEDİĞİ HİSSELER: ${d.requests.join(', ')}
+Yalnızca incelemeni ve ne düşündüğünü yazmanı istiyor; AL DEMİYOR, bunları alman beklenmiyor. İstenmiş olmaları alım nedeni değildir ve puanlarını artırmaz: başka her hisseye baktığın gibi bak, beğenmediğine rahatça "geç" de. Her birinin dosyasını, grafiğini ve kurum işlemlerini incele (adım başına 2-3 hisse), sonra her biri için research_notes'a görüşünü yaz: güçlü yanı, zayıf yanı, bugünkü fiyat; 2-3 cümle, sayıyla.
+
+` : ''}ADAY LİSTEN (önceki kararlarında beğenip almadıkların; önce bunları yeniden değerlendir):
 ${d.candidates || '(boş)'}
 ${d.ready ? `\nÖNCEDEN HAZIRLADIĞIN ALIMLAR (araştırması bitmiş, fiyatını beklediklerin):\n${d.ready}\n` : ''}
 
@@ -790,6 +793,17 @@ const orderLine = (stamp, o, forDay) => {
   return `${stamp} · EMİR · ${sell ? 'SAT' : 'AL'} · ${bare(o.symbol)} · %${sell ? (Number(o.sell_pct) || 100) : (Number(o.budget_pct) || 10)}${!sell && Number(o.limit) > 0 ? ' · en fazla ' + tl(Number(o.limit)) : ''}${o.stop !== undefined && o.stop !== null && o.stop !== '' && Number(o.stop) >= 0 ? ' · stop ' + tl(Number(o.stop)) : ''}${Number(o.target) > 0 ? ' · hedef ' + tl(Number(o.target)) : ''} · için ${forDay} · ${clean(o.reason, 140)}`;
 };
 // Price alarms the AI set for itself; every answer that has a list replaces the earlier one.
+// Shares the site's owner asked it to look at ("… · İSTEK · AKBNK, SISE · …" in the journal, 5 days). Only a look and an opinion are
+// asked for: never a reason to buy. A share is done once an ARAŞTIRMA line newer than the request exists.
+function requestsOf(lines, today = isoDay()) {
+  const out = [];
+  lines.forEach((line, i) => {
+    const m = line.match(/^(\d{4}-\d{2}-\d{2}) \d{2}:\d{2} · İSTEK · ([A-Z0-9, ]+)/);
+    if (!m || daysBetween(m[1], today) > 5) return;
+    for (const x of m[2].split(/[ ,]+/).filter(Boolean)) if (!out.includes(x) && !lines.slice(0, i).some(l => l.includes(` · ARAŞTIRMA · ${x} · `))) out.push(x);
+  });
+  return out.slice(0, 8);
+}
 function alarmsOf(lines) {
   const first = lines.filter(isFresh).find(l => / · ALARM( YOK)? · /.test(l));
   if (!first || / · ALARM YOK · /.test(first)) return [];
@@ -1047,7 +1061,8 @@ async function decide(b, ctx, st, kind, extra = {}) {
   const about = x => String(extra.trigger || '').includes(x) ? 0 : 1;
   const homework = ['session', 'look', 'trigger', 'close'].includes(kind) ? Object.keys(ready).filter(x => st.tradable.has(x)).sort((x, y) => about(x) - about(y)).slice(0, 3) : [];
   const files = await research(b, ctx, [...new Set([...held, ...waiting.map(o => o.symbol), ...homework])], prices);
-  const maxRounds = kind === 'night' ? NIGHT_ROUNDS : TOOL_ROUNDS;
+  const requests = requestsOf(st.journal.lines).filter(x => st.market.some(m => m.symbol === x) || held.has(x));
+  const maxRounds = kind === 'night' || requests.length ? NIGHT_ROUNDS : TOOL_ROUNDS;
   // Looking around is part of the job even when fully invested: the day's first review and the evening analysis must research.
   const mustResearch = kind === 'night' || (kind === 'session' && !homework.length && !st.entries.some(e => e.kind === 'decision' && e.day === today && /· seans içi ·/.test(e.line)));
   const data = {
@@ -1060,7 +1075,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
     market: tools.fullTable(st.market.slice(0, TABLE_ROWS), prices, held), count: st.market.length,
     intraday: kind === 'preopen' ? '' : await intradayTable(b, followed),
     ready: Object.values(ready).slice(0, 6).map(r => `- ${r.line}`).join('\n'),
-    trigger: extra.trigger || '', forDay: extra.forDay || '',
+    trigger: extra.trigger || '', forDay: extra.forDay || '', requests,
   };
   const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: decisionPrompt(kind, data) }];
   const first = await askAI(b, messages, 20000, 'medium');
@@ -1102,12 +1117,23 @@ async function decide(b, ctx, st, kind, extra = {}) {
     }
     return { todo, text: text.join('; ') };
   };
+  // The requested shares: studied like any other (two or three per step) and each given an opinion. Never holds back or forces an order.
+  const requestGap = answer => {
+    const read = x => (opened.has(x) || tried.has(x)) && looked.grafik.has(x) && looked.kurumlar.has(x), todo = [];
+    for (const x of requests.filter(x => !read(x)).slice(0, 3)) {
+      if (!tried.has(x) && !opened.has(x)) todo.push({ arac: 'incele', hisse: x });
+      if (!looked.grafik.has(x)) todo.push({ arac: 'grafik', hisse: x, periyot: 'G', mum: 40 });
+      if (!looked.kurumlar.has(x)) todo.push({ arac: 'kurumlar', hisse: x, gun: 10 });
+    }
+    const silent = todo.length ? [] : requests.filter(x => opened.has(x) && !list(answer.research_notes).some(n => n && sym(n.symbol) === x));
+    return { todo, text: todo.length ? 'bakman istenen hisselerin verileri yukarıda; almak zorunda değilsin, görüşünü research_notes\'a yaz' : silent.length ? `bakman istenen ${silent.join(', ')} için research_notes'ta görüşün yok (almak zorunda değilsin)` : '' };
+  };
   const calls = answer => list(answer.araclar).filter(q => q && typeof q === 'object').slice(0, TOOLS_PER_ROUND);
   try {
     for (let round = 1; round <= maxRounds; round++) {
       let todo = calls(ai);
       let missing = '';
-      if (!todo.length) { const gap = shortfall(ai); if (!gap.todo.length && !gap.text) break; todo = gap.todo; missing = [gap.text, gap.todo.length ? 'almak istediğin hisselerin bakmadığın verileri yukarıda, kararını bunlarla yeniden değerlendir' : ''].filter(Boolean).join('; '); }
+      if (!todo.length) { const gap = shortfall(ai), asked = requestGap(ai); if (!gap.todo.length && !gap.text && !asked.todo.length && !asked.text) break; todo = [...gap.todo, ...(gap.todo.length > 3 ? [] : asked.todo)]; missing = [gap.text, asked.text, gap.todo.length ? 'almak istediğin hisselerin bakmadığın verileri yukarıda, kararını bunlarla yeniden değerlendir' : ''].filter(Boolean).join('; '); }
       const results = [];
       for (const q of todo) {
         const x = sym(q.hisse);
@@ -1183,7 +1209,7 @@ async function decide(b, ctx, st, kind, extra = {}) {
     head.unshift(orderLine(stamp, { symbol: o.symbol, side: 'BUY', budget_pct: o.pct, limit: top, stop: o.stop, target: o.target, reason: x.reason || 'üst fiyat değişti' }, o.forDay < today ? today : o.forDay));
   }
   if (steps.length) head.unshift(`${stamp} · ARAMA · ${clean(steps.join(' | '), 900)}`);
-  for (const n of list(ai.research_notes).slice(0, 12).reverse()) if (n && opened.has(sym(n.symbol))) head.unshift(`${stamp} · ARAŞTIRMA · ${sym(n.symbol)} · ${clean(n.verdict, 12)} · ${clean(n.note, 260)}`);
+  for (const n of list(ai.research_notes).slice(0, 12).reverse()) if (n && opened.has(sym(n.symbol))) head.unshift(`${stamp} · ARAŞTIRMA · ${sym(n.symbol)} · ${clean(n.verdict, 12)} · ${clean(n.note, requests.includes(sym(n.symbol)) ? 600 : 260)}`);
   for (const x of list(ai.candidates).slice(0, 6).reverse()) if (x && known.has(sym(x.symbol)) && !orders.some(o => isBuy(o) && sym(o.symbol) === sym(x.symbol))) head.unshift(`${stamp} · ADAY · ${sym(x.symbol)} · ${clean(x.why, 220)} · tetik: ${clean(x.trigger, 140)}`);
   for (const c of changes) head.unshift(`${stamp} · ${c}`);
   const gaps = thesisGaps(ai);
@@ -1437,6 +1463,9 @@ async function tick(b, ctx) {
     // A share that opened above its order's limit: the AI is asked at once, once a day per share, whether it still wants it.
     const ask = above.filter(([o]) => !st.entries.some(e => e.kind === 'decision' && e.day === today && /· tetik: /.test(e.line) && e.line.includes(o.symbol + ' ')));
     let trigger = '';
+    // The owner's request: looked at at once, even while it is away; at most three tries per run.
+    const asked = requestsOf(st.journal.lines).filter(x => prices[x] > 0);
+    if (!kind && asked.length && c.minutes >= 10 * 60 + 15 && c.minutes < 17 * 60 + 30 && memory.requestTries < 3 && Date.now() - (memory.reviewTriedAt || 0) >= 15 * 60000) { kind = 'look'; memory.requestTries++; trigger = `site sahibi ${asked.join(', ')} hisselerine bakmanı ve görüşünü yazmanı istedi; al demiyor, işlem yapman gerekmiyor.`; }
     if (!kind && ask.length && Date.now() - (memory.reviewTriedAt || 0) >= 15 * 60000) { kind = 'trigger'; trigger = ask.map(([o, p, now]) => `${o.symbol} ${tl(p)} ₺ (emrin en fazla ${tl(o.limit)}, şimdi ${tl(now)}${o.target ? ', hedefin ' + tl(o.target) : ''})`).join('; '); }
     // An alarm price the AI set has come: it is asked at once (once per alarm).
     const rung = alarmsOf(st.journal.lines).filter(a => !memory.alarmed[a.line] && ((a.below && prices[a.symbol] <= a.below) || (a.above && prices[a.symbol] >= a.above)));
@@ -1514,5 +1543,5 @@ async function tick(b, ctx) {
 
 module.exports = {
   traderStep: { name: 'Sanal trader (yapay zekâ)', run: tick },
-  traderTick: tick, traderHit: priceHit, alarmsOf, alarmLines, glance, preparedOf, restoreAway, analyse, parseJournal, phase, decide, execute, openOrders, orderLine, positionView, fileText, profitGap, thesisLine, thesisGap, kapGap, balanceText, diaryEntry, isFresh, SYSTEM,
+  traderTick: tick, traderHit: priceHit, alarmsOf, requestsOf, alarmLines, glance, preparedOf, restoreAway, analyse, parseJournal, phase, decide, execute, openOrders, orderLine, positionView, fileText, profitGap, thesisLine, thesisGap, kapGap, balanceText, diaryEntry, isFresh, SYSTEM,
 };
