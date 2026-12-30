@@ -36,7 +36,7 @@ const tools = require('./araclar');
 const { isoDay, exists, go, settle, closeSwal, openNote } = require('./site-features').helpers;
 
 const CASH_TITLE = 'Robot yatırım hesabı';
-const START_CAPITAL = 1000000;      // raised from 250.000 ₺ on 2026-12-10; the difference is deposited once
+const START_CAPITAL = 1024005.5;    // 250.000 ₺, raised to 1.000.000 ₺ on 2026-12-10 and by the sold example shares (24.005,50 ₺) on 2026-12-30; the difference is deposited once
 const FIRST_CAPITAL = 250000;       // what accounts created before that started with
 const CAPITAL_TITLE = 'Sermaye (robot)';
 const JOURNAL_TITLE = 'Trader defteri (robot)';

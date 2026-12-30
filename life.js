@@ -16,15 +16,14 @@ const monthName = () => new Date().toLocaleDateString('tr-TR', { timeZone: 'Euro
 const dayOfMonth = () => Number(isoDay().slice(8, 10));
 
 // ---- Portfolio: one missing asset per run until the persona's portfolio is complete ----
+// No shares here: shares belong to the trader only (the example THYAO and ASELS were sold on 2026-12-30 at the owner's wish).
 const PORTFOLIO = [
   { title: 'Robot vadesiz hesap', type: 'demand_deposit', amount: 42000 },
   { title: 'Robot kredi kartı', type: 'credit_card', amount: 0, limit: 60000, cutoff: 18 },
   { title: 'Robot altın', type: 'gold', amount: 12, cost: '3100' },
   { title: 'Robot dolar', type: 'currency', currency: 'USD', amount: 800, cost: '34' },
-  { title: 'Robot THYAO', type: 'stock', code: 'THYAO', amount: 40, cost: '290' },
   { title: 'Robot fon TTE', type: 'fund', code: 'TTE', amount: 1500, cost: '1' },
   { title: 'Robot vadeli mevduat', type: 'deposit', amount: 50000, rate: 42, days: 32 },
-  { title: 'Robot ASELS', type: 'stock', code: 'ASELS', amount: 25, cost: '120' },
   { title: 'Robot BTC', type: 'crypto', code: 'BTC', amount: 0.005, cost: '3200000' },
 ];
 
