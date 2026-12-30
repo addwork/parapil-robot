@@ -47,7 +47,7 @@ const RESEARCH_MAX = 5;             // files opened per step
 const TOOL_ROUNDS = 5;              // steps the AI may take with the site's tools before its final decision
 const NIGHT_ROUNDS = 8;             // the market is closed, there is time to look further
 const TOOLS_PER_ROUND = 8;
-const COMMISSION = 0.002;          // per side, like a retail broker: buys cost +0,2%, sells pay −0,2%
+const COMMISSION = 0;              // the user's broker charges nothing (2026-12-30; was 0.002 per side)
 const MONTHLY_TARGET_PCT = 10;     // the month's goal on month-start equity
 const MONTH_TITLE = 'Aylık hedef (robot)';
 // Like a person at the screen (user, 2026-12-29): live prices are compared with its levels every 30 s, a short look by the AI every
@@ -498,7 +498,7 @@ YAKLAŞIMIN:
   diye, küçük bir geri çekilme ya da "momentum zayıfladı" hissiyle satma. Satacaksan alış nedeninde NEYİN değiştiğini sayıyla yaz.
 - Sattığın hisseyi az sonra daha pahalıya geri almak en pahalı hatandır; satmadan önce "yarın geri almak ister miyim?" diye sor.
 - Satarken alıştan bu yana O HİSSEDE neyin değiştiğini changed_before ve changed_now alanlarına yaz; kendi kararlarından böyle öğrenirsin. Sayı uydurma.
-- Bir hisseden diğerine ancak yenisi belirgin biçimde daha iyiyse ve farkı komisyonu fazlasıyla karşılıyorsa geç.
+- Bir hisseden diğerine ancak yenisi belirgin biçimde daha iyiyse geç.
 - NE KADAR ALACAĞIN SENİN KARARIN: güvendiğin tek hisseye bütün parayı koyabilirsin, dağıtabilirsin, iyi bir şey yoksa nakitte
   bekleyebilirsin. Hiçbiri zorunlu ya da yasak değil.
 - Kazananı erken satma: hedefe yaklaşan hissede tez hâlâ güçlüyse hedefi yükselt ya da kaldır (adjust, target: 0). Hedefe gelince robot
@@ -532,7 +532,6 @@ defterine yazar, sonuçlarına göre geliştirirsin.
 ALIM-SATIM SINIRIN YOK: hangi hisse, kaç hisse, ne kadar para, ne zaman ve nasıl satılacağı tümüyle senin kararın. Robotun uyguladığı yalnızca şunlar:
 - Yalnızca eldeki nakit (kaldıraç ve açığa satış yok).
 - Dosyasını okumadığın, KAP'ına bakmadığın ya da nedenini yazmadığın hisse alınmaz; uydurma sayı kabul edilmez.
-- Her alış ve satışta %${COMMISSION * 100} komisyon ödersin.
 Piyasa yorumunu her seferinde güncel sayılarla yeniden yap; önceki kararlarındaki cümleyi kopyalama.
 Yalnızca verilen sayıları kullan; veri uydurma. Yanıtın tek bir JSON nesnesi olsun; metinleri Türkçe yaz.`;
 
@@ -582,7 +581,7 @@ ${d.goal}
 
 PORTFÖY: nakit ${tl(d.cash)} ₺ (%${r1(d.cash / (d.equity || 1) * 100)}) · özsermaye ${tl(d.equity)} ₺ (başlangıç ${tl(START_CAPITAL)} ₺, toplam ${r1((d.equity / START_CAPITAL - 1) * 100)}%)
 Açık pozisyonlar:
-${d.positions.length ? d.positions.map(p => `- ${p.symbol}: ${p.lots} lot · özsermayenin %${r1(p.lots * p.price / (d.equity || 1) * 100)}'i · maliyet ${p.cost} (komisyon dahil) · fiyat ${p.price} · K/Z ${p.pnlPct}% · stop ${p.stop ?? '-'} · hedef ${p.target || '-'} · ${p.boughtAt ? p.boughtAt + "'de alındı" : p.days + ' gündür elde'}${p.why ? ' · alış nedeni: ' + p.why : ''}\n    ${p.thesis || 'TEZİ YOK: dosyasına bak, adjust içinde tezini yaz (technical, fundamentals, story, timing, solid, kap, plan, against, horizon_days, target, target_math, exit_if) ya da sat'}`).join('\n') : '(yok)'}${d.positions.some(p => p.pnlPct <= -10) ? `\nMALİYETİNİN ÇOK ALTINDA: ${d.positions.filter(p => p.pnlPct <= -10).map(p => `${p.symbol} (%${p.pnlPct})`).join(', ')}. Her biri için dosyasına yeniden bak ve research_notes'a kararını nedeniyle yaz: ortalama düşürmek için EKLE, TUT ya da SAT. Düşüşü yeni bir bilanço ya da KAP haberi mi açıklıyor?` : ''}
+${d.positions.length ? d.positions.map(p => `- ${p.symbol}: ${p.lots} lot · özsermayenin %${r1(p.lots * p.price / (d.equity || 1) * 100)}'i · maliyet ${p.cost} · fiyat ${p.price} · K/Z ${p.pnlPct}% · stop ${p.stop ?? '-'} · hedef ${p.target || '-'} · ${p.boughtAt ? p.boughtAt + "'de alındı" : p.days + ' gündür elde'}${p.why ? ' · alış nedeni: ' + p.why : ''}\n    ${p.thesis || 'TEZİ YOK: dosyasına bak, adjust içinde tezini yaz (technical, fundamentals, story, timing, solid, kap, plan, against, horizon_days, target, target_math, exit_if) ya da sat'}`).join('\n') : '(yok)'}${d.positions.some(p => p.pnlPct <= -10) ? `\nMALİYETİNİN ÇOK ALTINDA: ${d.positions.filter(p => p.pnlPct <= -10).map(p => `${p.symbol} (%${p.pnlPct})`).join(', ')}. Her biri için dosyasına yeniden bak ve research_notes'a kararını nedeniyle yaz: ortalama düşürmek için EKLE, TUT ya da SAT. Düşüşü yeni bir bilanço ya da KAP haberi mi açıklıyor?` : ''}
 
 BEKLEYEN EMİRLER (paraları henüz harcanmadı, nakit hesabında bunları düş):
 ${d.waiting || '(yok)'}
@@ -634,7 +633,7 @@ function resultsPrompt(d) {
   return `ARAÇ SONUÇLARI (${d.round}. adım):
 ${d.results}
 
-${d.gaps.length ? `ELİNDEKİLERİN EKSİK TEZLERİ: ${d.gaps.join('; ')}. Son kararında her birini adjust içinde bütün bölümleriyle YENİDEN yaz ya da sat; target_math en az iki sayılı bir hesap olsun.\n\n` : ''}Kullanılabilir nakit ${tl(d.cash)} ₺ (özsermayenin %${r1(d.cash / (d.equity || 1) * 100)}'i); gidiş-dönüş komisyon %${COMMISSION * 200}.
+${d.gaps.length ? `ELİNDEKİLERİN EKSİK TEZLERİ: ${d.gaps.join('; ')}. Son kararında her birini adjust içinde bütün bölümleriyle YENİDEN yaz ya da sat; target_math en az iki sayılı bir hesap olsun.\n\n` : ''}Kullanılabilir nakit ${tl(d.cash)} ₺ (özsermayenin %${r1(d.cash / (d.equity || 1) * 100)}'i).
 ${d.first ? FINAL + '\n' + FINAL_RULES + '\n\n' : ''}${d.missing ? `KARARIN HENÜZ KABUL EDİLMEDİ, araştırman eksik: ${d.missing}.\n` : ''}${d.left > 0 ? `Kalan araştırma adımı: ${d.left}. Kanıtın eksikse ya da bulduğun fikrini çürüttüyse yeni bir ARAŞTIRMA ADIMI yaz (A); yeterliyse SON KARARINI yaz (B). Almadan önce sor: bu hissenin önünde gerçekten yer var mı, KAP'ta fiyatı haklı olarak düşüren bir sorun var mı?` : 'Araştırma hakkın bitti: şimdi SON KARARINI (B) yaz.'}`;
 }
 
@@ -649,7 +648,7 @@ Metinleri Türkçe yaz.`;
 function reflectPrompt(d) {
   return `Strateji değerlendirmesi. Kendi işlemlerine ve sonuçlarına bakıp stratejini güncelle. Stratejin sistem talimatındaki yaklaşıma uysun; kendine katı sayısal alım-satım sınırları koyma: ana amaç ucuz kalmış ya da yükselmiş ama önünde hâlâ yer olan sağlam şirketi bulup hedefine kadar sabırla beklemek; KAP'ta ciddi sorunu olanı almamak; güveni sürüyorsa düşüşte ekleyebilmek; sitenin araçlarıyla kendi taramasını yapmak, teknik analiz, kurum hareketleri, bilanço ve KAP ile araştırmak, tezle almak, iyi hisseyi bulup alış nedeni sürdükçe taşımak, gereksiz al-sat yapmamak. Hisseyi nasıl seçeceğin, ne kadar alacağın, ne kadar tutacağın ve ne zaman satacağın senin kararın.
 
-Stratejine sabit TL tutarı YAZMA; tutarları özsermayenin yüzdesi olarak ver. Kendine sor: satışlarımın kaçı erken ya da gereksizdi, komisyona ne ödedim, taşısaydım ne olurdu?
+Stratejine sabit TL tutarı YAZMA; tutarları özsermayenin yüzdesi olarak ver. Kendine sor: satışlarımın kaçı erken ya da gereksizdi, taşısaydım ne olurdu?
 
 ${d.goal}
 
@@ -921,8 +920,7 @@ function scoreText(st) {
   const trades = st.entries.filter(e => e.kind === 'trade' && isFresh(e.line)), sells = trades.filter(e => e.side === 'SAT' && e.pnl !== null);
   if (!trades.length) return 'KARNEN: henüz işlem yok';
   const wins = sells.filter(e => e.pnl > 0), sum = l => l.reduce((a, e) => a + e.pnl, 0);
-  const fees = trades.reduce((a, e) => a + e.lots * e.price * COMMISSION, 0);
-  return `KARNEN (defterdeki kayıtlar, ${trades[trades.length - 1].day} sonrası): ${sells.length} satış, ${wins.length} kârlı · net ${tl(sum(sells))} ₺ · ödenen komisyon yaklaşık ${tl(fees)} ₺`;
+  return `KARNEN (defterdeki kayıtlar, ${trades[trades.length - 1].day} sonrası): ${sells.length} satış, ${wins.length} kârlı · net ${tl(sum(sells))} ₺`;
 }
 
 async function indexView(b) {

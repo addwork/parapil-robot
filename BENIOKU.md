@@ -74,7 +74,7 @@ noktası üzerinden Gemini'ye sorar; Gemini yanıt vermezse veya bozuk yanıt ve
 - **Çizimler:** incelenen her hissenin destek/direnç bölgeleri, trend çizgileri ve formasyonu Piyasalar grafiğine çizilir ve saklanır;
   yalnız yeniden incelenen hissenin eski analizi yenilenir (en çok 400 çizim).
 - **İşlem:** borsadaki bütün hisseler, yalnız nakit; stop isteğe bağlı, yükseltilir, indirilir ya da kaldırılır;
-  defter okunamazsa işlem yapılmaz. Hedefe ya da kendi koyduğu stopa gelen hisse satılır. İşlemde %0,2 komisyon.
+  defter okunamazsa işlem yapılmaz. Hedefe ya da kendi koyduğu stopa gelen hisse satılır. Komisyon kesilmez.
 - Defter: "Trader defteri (robot)" notu (her işlem ve gerekçesi). Uç noktada günlük 80 çağrı sınırı vardır.
 - **Piyasalar sayfası:** yapay zekânın takip ettiği hisseler "Trader takip (robot)" izleme listesinde; destek (yeşil) ve
   direnç (kırmızı) çizgilerini ve her pozisyon için giriş/hedef/stop kutusunu grafiğe çizer. Robot yalnızca kendi
