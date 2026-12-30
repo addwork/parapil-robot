@@ -28,6 +28,27 @@ async function settle(b, ms = 2500) {
   await sleep(800);
 }
 async function swalConfirm(b) { await b.waitFor('.swal2-confirm', 10000); await b.click('.swal2-confirm'); }
+// Delete buttons are pressed on the element itself, never by position: on 2026-12-30 the notes list moved under the
+// mouse, the notes test opened the trader's journal instead of its own note, renamed it and deleted it.
+async function press(b, sel) {
+  const ok = await b.eval(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; el.click(); return true; })()`);
+  if (!ok) throw new Error('Düğme bulunamadı: ' + sel);
+  await sleep(250);
+}
+// Open a note and make sure it is the right one before anything is read, written or deleted. Returns its id.
+async function openNote(b, title) {
+  const sel = `.note-card[data-layout-title="${title}"]`;
+  for (let i = 0; i < 4; i++) {
+    // The last tries press the card itself instead of its place on the screen.
+    if (i < 2) await b.click(sel); else await press(b, sel);
+    await b.waitFor('#noteForm #noteTitle');
+    const open = await b.eval(`(() => ({ title: document.getElementById('noteTitle').value, id: document.getElementById('noteId').value }))()`);
+    if (open && open.title === title && open.id) return String(open.id);
+    await b.eval(`(() => { if (typeof closeNoteModal === 'function') closeNoteModal(); return true; })()`);
+    await sleep(1200);
+  }
+  throw new Error('Not açılamadı, başka bir not açılıyor: ' + title);
+}
 async function closeSwal(b) { if (await exists(b, '.swal2-confirm')) await b.click('.swal2-confirm').catch(() => {}); }
 const markText = async (b, sel, text, mark) => b.eval(`(() => { const all = [...document.querySelectorAll(${JSON.stringify(sel)})].filter(e => e.textContent.includes(${JSON.stringify(text)})); const el = all.find(e => e.getBoundingClientRect().width > 0) || all[0]; document.querySelectorAll('[data-robot-target="${mark}"]').forEach(e => e.removeAttribute('data-robot-target')); if (el) el.setAttribute('data-robot-target', ${JSON.stringify(mark)}); return !!el; })()`);
 
@@ -112,7 +133,7 @@ async function notesCycle(b, ctx) {
   for (const old of leftovers) {
     const sel = `.note-card[data-layout-title="${old}"] button[data-note-action="delete"]`;
     if (!(await exists(b, sel))) continue;
-    await b.click(sel); await swalConfirm(b); await settle(b, 2500);
+    await press(b, sel); await swalConfirm(b); await settle(b, 2500);
   }
   const title = 'Robot not ' + stamp();
   await b.click('button[data-tour-new-note]');
@@ -124,17 +145,17 @@ async function notesCycle(b, ctx) {
   await settle(b, 3000);
   const card = `.note-card[data-layout-title="${title}"]`;
   if (!(await exists(b, card))) throw new Error('Not oluşturuldu ama listede görünmüyor');
-  await b.click(card);
-  await b.waitFor('#noteForm #noteTitle');
+  const id = await openNote(b, title);
   const edited = title + ' (düzenlendi)';
   await b.fill('#noteTitle', edited);
+  if (String(await b.eval(`document.getElementById('noteId').value`)) !== id) throw new Error('Düzenleme sırasında başka bir not açıldı, kaydedilmedi');
   await b.click('#noteForm button[type="submit"]');
   await settle(b, 3000);
   // The site may confirm with a "Not güncellendi" dialog and refresh the list only after it is closed.
   if (await exists(b, '.swal2-confirm')) { await closeSwal(b); await settle(b, 2000); }
   const editedCard = `.note-card[data-layout-title="${edited}"]`;
   if (!(await exists(b, editedCard))) throw new Error('Not düzenlendi ama yeni başlık görünmüyor');
-  await b.click(editedCard + ' button[data-note-action="delete"]');
+  await press(b, editedCard + ' button[data-note-action="delete"]');
   await swalConfirm(b);
   await settle(b, 2500);
   if (await exists(b, editedCard)) throw new Error('Not silindi ama hâlâ listede');
@@ -154,7 +175,7 @@ async function shows(b, test, ms = 25000) {
 }
 async function deleteCategory(b, row) {
   await b.eval(`(() => { const row = ${row}; const del = row.querySelector('.btn-del'); if (del) del.setAttribute('data-robot-target', 'cat-del'); return !!del; })()`);
-  await b.click('[data-robot-target="cat-del"]');
+  await press(b, '[data-robot-target="cat-del"]');
   await swalConfirm(b);
   await settle(b, 1000);
   const late = await shows(b, `!${row}`);
@@ -213,7 +234,7 @@ async function deleteGoal(b, title) {
   if (!(await markText(b, '.goal-card h3', title, 'goal-title'))) throw new Error('Hedef pasife alındıktan sonra bulunamadı');
   const del = await b.eval(`(() => { const btn = document.querySelector('[data-robot-target="goal-title"]').closest('.goal-card').querySelector('.goal-delete-button'); if (btn) btn.setAttribute('data-robot-target', 'goal-del'); return !!btn; })()`);
   if (!del) throw new Error('Pasif hedefte silme düğmesi çıkmadı');
-  await b.click('[data-robot-target="goal-del"]');
+  await press(b, '[data-robot-target="goal-del"]');
   await settle(b, 2500);
   await closeSwal(b);
   return !(await has(b, title));
@@ -246,7 +267,7 @@ async function deleteSubscription(b, title) {
   await sleep(500);
   const found = await b.eval(`(() => { const row = document.querySelector('[data-robot-target="sub-title"]').closest('[data-subscription-id]'); const del = row.querySelector('button[data-sub-action="delete"]'); if (del) del.setAttribute('data-robot-target', 'sub-del'); return !!del; })()`);
   if (!found) throw new Error('İşlem menüsünde "Sil" bulunamadı');
-  await b.click('[data-robot-target="sub-del"]');
+  await press(b, '[data-robot-target="sub-del"]');
   await swalConfirm(b);
   await settle(b, 3000);
   await closeSwal(b);
@@ -342,6 +363,6 @@ function featureSteps() {
   ];
 }
 
-const helpers = { isoDay, rand, has, exists, go, settle, swalConfirm, closeSwal, markText, sampleReceipt };
+const helpers = { isoDay, rand, has, exists, go, settle, swalConfirm, closeSwal, press, openNote, markText, sampleReceipt };
 
 module.exports = { featureSteps, addDailyRecord, helpers };

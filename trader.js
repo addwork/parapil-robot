@@ -33,7 +33,7 @@
 const { sleep } = require('./driver');
 const { technicalView } = require('./teknik');
 const tools = require('./araclar');
-const { isoDay, exists, go, settle, closeSwal } = require('./site-features').helpers;
+const { isoDay, exists, go, settle, closeSwal, openNote } = require('./site-features').helpers;
 
 const CASH_TITLE = 'Robot yatırım hesabı';
 const START_CAPITAL = 1000000;      // raised from 250.000 ₺ on 2026-12-10; the difference is deposited once
@@ -149,7 +149,7 @@ async function findNote(b, ctx, title) {
 async function readNote(b, ctx, title) {
   const sel = await findNote(b, ctx, title);
   if (!sel) return { exists: false, lines: [] };
-  await b.click(sel);
+  await openNote(b, title);
   await b.waitFor('#noteForm #editor');
   let text = '';
   for (let k = 0; k < 5; k++) { text = String(await b.eval(`document.getElementById('editor').innerText`)); if (text.trim()) break; await sleep(800); }
@@ -161,7 +161,7 @@ async function writeNote(b, ctx, title, lines) {
   if (DRY) { console.log(`[deneme] not yazılmadı: ${title}\n  ` + lines.slice(0, 25).join('\n  ')); return; }
   const html = lines.map(l => '<div>' + (String(l).replace(/&/g, '&amp;').replace(/</g, '&lt;') || '<br>') + '</div>').join('');
   const sel = await findNote(b, ctx, title);
-  if (sel) { await b.click(sel); await b.waitFor('#noteForm #noteTitle'); }
+  if (sel) await openNote(b, title);
   else { await b.click('button[data-tour-new-note]'); await b.waitFor('#noteForm #noteTitle'); await b.fill('#noteTitle', title); }
   await b.eval(`(() => { document.getElementById('editor').innerHTML = ${JSON.stringify(html)}; return true; })()`);
   await b.click('#noteForm button[type="submit"]');
@@ -301,7 +301,7 @@ async function sellOnSite(b, ctx, position, lots, price, reason) {
 // ---- Market data through the site's own APIs (robot session); candles are cached for the whole run ----
 // Daily candles come from the site's cache when it is fresh; never start many provider refreshes at once
 // (100 at once used to fill the hosting's concurrent-process limit and slow the whole site).
-const memory = { awayUntil: 0, levels: [], hits: {}, alarmed: {}, glanceAt: 0, calls: 0, candles: {}, universe: [], universeAt: 0, market: [], marketAt: 0, files: {}, index: [], month: null, capitalOk: false };
+const memory = { awayUntil: 0, levels: [], hits: {}, alarmed: {}, glanceAt: 0, calls: 0, candles: {}, universe: [], universeAt: 0, market: [], marketAt: 0, files: {}, index: [], month: null, capitalOk: false, journal: [] };
 
 async function fetchUniverse(b, ctx) {
   if (Date.now() - memory.universeAt < 60000 && memory.universe.length) return memory.universe;
@@ -750,7 +750,10 @@ async function loadState(b, ctx) {
   for (const u of universe) { const p = Number(((ctx && ctx.livePrices) || {})['BIST:' + u.symbol]); if (p > 0 && u.price > 0 && Math.abs(p / u.price - 1) < 0.12) u.price = p; }
   const market = await fetchMarket(b, ctx);
   const pf = await ensureCash(b, ctx);
-  const journal = await readNote(b, ctx, JOURNAL_TITLE);
+  let journal = await readNote(b, ctx, JOURNAL_TITLE);
+  // The journal is gone but was read earlier in this run: put it back.
+  if (!journal.exists && memory.journal.length) { await writeNote(b, ctx, JOURNAL_TITLE, memory.journal); journal = { exists: true, lines: memory.journal.slice(), restored: true }; }
+  if (journal.lines.length) memory.journal = journal.lines.slice();
   // Without its journal the trader does not know its stops and reasons: never trade or start a new one by mistake.
   if (!journal.lines.length && (pf.positions.length || (await readNote(b, ctx, CAPITAL_TITLE)).exists)) throw new Error('Trader defteri okunamadı; bu turda işlem yapılmadı ve defter değiştirilmedi');
   const strategy = await readNote(b, ctx, STRATEGY_TITLE);
@@ -1397,6 +1400,7 @@ async function tick(b, ctx) {
   const save = async lines => {
     st.journal.lines = [...lines, ...st.journal.lines].slice(0, 400);
     await writeNote(b, ctx, JOURNAL_TITLE, st.journal.lines);
+    memory.journal = st.journal.lines.slice();
     st.entries = parseJournal(st.journal.lines);
   };
   if (ph === 'session') {
